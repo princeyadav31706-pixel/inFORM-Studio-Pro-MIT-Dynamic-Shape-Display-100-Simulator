@@ -1,0 +1,2691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>inFORM Studio Pro — MIT Dynamic Shape Display 100× Simulator</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/examples/js/shaders/CopyShader.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/examples/js/shaders/LuminosityHighPassShader.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/examples/js/postprocessing/EffectComposer.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/examples/js/postprocessing/RenderPass.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/examples/js/postprocessing/ShaderPass.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/examples/js/postprocessing/UnrealBloomPass.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/hands.js" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #06080d; color: #e2e8f0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased; user-select: none;
+    }
+    .font-mono-tech { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+    #viewport {
+      position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab;
+      transition: left 0.25s ease, width 0.25s ease;
+    }
+    #viewport.split-active { left: 36%; width: 64%; }
+    @media (max-width: 768px) {
+      #viewport.split-active { left: 0; width: 100%; top: 34%; height: 66%; }
+    }
+    #viewport.interacting { cursor: crosshair; }
+    #viewport.orbiting { cursor: grabbing; }
+    .glass-panel {
+      background: rgba(10, 14, 23, 0.82);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    input[type="range"] {
+      -webkit-appearance: none; appearance: none; height: 4px;
+      background: rgba(148, 163, 184, 0.22); border-radius: 999px; outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 13px; height: 13px; border-radius: 50%;
+      background: #38bdf8; border: 2px solid #0f172a;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.65); cursor: pointer;
+    }
+    .custom-scroll::-webkit-scrollbar { width: 4px; }
+    .custom-scroll::-webkit-scrollbar-track { background: transparent; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 999px; }
+    #drop-overlay { pointer-events: none; opacity: 0; transition: opacity 0.18s ease; }
+    #drop-overlay.active { opacity: 1; }
+  </style>
+</head>
+<body>
+  <!-- Split-Screen Remote Station -->
+  <section id="remote-pane" class="hidden fixed top-0 left-0 bottom-0 w-[36%] max-md:w-full max-md:h-[34%] max-md:bottom-auto z-10 bg-[#05070b] border-r max-md:border-r-0 max-md:border-b border-slate-800/80 flex-col justify-between p-4 pt-16">
+    <div class="flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
+        <span class="text-xs font-mono-tech uppercase tracking-wider text-slate-200">Remote Station · Cambridge, MA</span>
+      </div>
+      <span id="latency-badge" class="text-[10px] font-mono-tech px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/30">15 ms LAN</span>
+    </div>
+    <div class="relative flex-1 my-3 rounded-xl overflow-hidden border border-slate-800 bg-slate-950 flex items-center justify-center">
+      <video id="webcam-video" autoplay playsinline muted class="hidden w-full h-full object-cover scale-x-[-1]"></video>
+      <canvas id="remote-cam-canvas" width="320" height="240" class="w-full h-full object-contain"></canvas>
+      <div class="absolute bottom-2 left-2 right-2 flex items-center justify-between text-[10px] font-mono-tech text-slate-300 bg-slate-950/75 px-2.5 py-1 rounded-lg border border-slate-800/80">
+        <span id="remote-source-label">Simulated Depth Frustum</span>
+        <span class="text-emerald-400">TX 30×30</span>
+      </div>
+    </div>
+    <div class="flex items-center justify-between gap-2 text-[11px]">
+      <span class="text-slate-400">Link Latency:</span>
+      <div class="flex gap-1">
+        <button type="button" data-lat="0" class="lat-btn px-2 py-1 rounded text-[10px] font-mono-tech bg-slate-900 border border-slate-700 text-slate-300">0ms</button>
+        <button type="button" data-lat="15" class="lat-btn px-2 py-1 rounded text-[10px] font-mono-tech bg-sky-500/20 border border-sky-400/50 text-white">15ms</button>
+        <button type="button" data-lat="120" class="lat-btn px-2 py-1 rounded text-[10px] font-mono-tech bg-slate-900 border border-slate-700 text-slate-300">120ms</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3D WebGL Viewport -->
+  <div id="viewport"></div>
+
+  <!-- Drag & Drop Overlay -->
+  <div id="drop-overlay" class="fixed inset-0 z-50 bg-sky-950/75 backdrop-blur-sm flex items-center justify-center border-2 border-dashed border-sky-400 m-4 rounded-3xl">
+    <div class="text-center">
+      <i data-lucide="upload-cloud" class="w-12 h-12 text-sky-300 mx-auto mb-2"></i>
+      <div class="text-lg font-semibold text-white">Drop PNG/JPG Heightmap or .STL / .OBJ Mesh</div>
+      <div class="text-xs text-sky-200 mt-1">Instantly voxelizes onto the 30×30 pin array</div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 hidden glass-panel rounded-xl px-4 py-2 text-xs font-medium text-sky-200 border-sky-400/40"></div>
+
+  <!-- Guided Tour / Shortcuts Modal -->
+  <div id="tour-modal" class="hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="glass-panel rounded-2xl max-w-md w-full p-5 flex flex-col gap-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-white flex items-center gap-2"><i data-lucide="sparkles" class="w-4 h-4 text-sky-400"></i> inFORM Studio Pro — Quick Guide &amp; Shortcuts</h2>
+        <button id="btn-close-tour" type="button" class="text-slate-400 hover:text-white"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <ul class="text-xs text-slate-300 space-y-1.5 leading-relaxed">
+        <li><strong class="text-sky-300">1–5 Keys:</strong> Switch Telepresence, Physical UI, Wave, Sculpt, Force Probe</li>
+        <li><strong class="text-sky-300">Space:</strong> Pause / Resume 60 Hz physics &amp; actuators</li>
+        <li><strong class="text-sky-300">X / R / M:</strong> Toggle X-Ray Cutaway / Reset Drop / Mute Spatial Audio</li>
+        <li><strong class="text-sky-300">Ctrl+Z / Ctrl+Y:</strong> Undo / Redo Sculpt strokes</li>
+        <li><strong class="text-sky-300">Drag &amp; Drop:</strong> Drop any <code class="text-amber-300">.stl</code>, <code class="text-amber-300">.obj</code>, or <code class="text-amber-300">.png</code> heightmap onto the table</li>
+      </ul>
+      <button id="btn-tour-ok" type="button" class="w-full py-2 rounded-lg text-xs font-medium bg-sky-500/25 border border-sky-400/50 text-white hover:bg-sky-500/35">Got it</button>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal (Ctrl+K) -->
+  <div id="cmdk-modal" class="hidden fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-start justify-center pt-20 p-4">
+    <div class="glass-panel rounded-2xl max-w-md w-full p-3 flex flex-col gap-2">
+      <div class="flex items-center gap-2 px-2 py-1 bg-slate-950/80 rounded-xl border border-slate-700/60">
+        <i data-lucide="search" class="w-4 h-4 text-sky-400"></i>
+        <input id="cmdk-input" type="text" placeholder="Jump to mode, preset, lab app, or action..." class="w-full bg-transparent text-xs text-white outline-none py-1.5" />
+      </div>
+      <div id="cmdk-list" class="max-h-60 overflow-y-auto custom-scroll flex flex-col gap-1 text-xs"></div>
+    </div>
+  </div>
+
+  <!-- Top Bar -->
+  <header id="top-bar" class="fixed top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+    <div class="glass-panel rounded-xl px-3 py-2 flex items-center gap-2.5 pointer-events-auto">
+      <div class="w-8 h-8 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400">
+        <i data-lucide="grid-3x3" class="w-4 h-4"></i>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-sm font-semibold tracking-tight text-white">inFORM Studio Pro</h1>
+          <div class="flex bg-slate-950/80 p-0.5 rounded-lg border border-slate-700/60">
+            <button id="btn-arch-pins" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-sky-500/25 text-sky-200 transition-colors">2.5D Pins</button>
+            <button id="btn-arch-hanging" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-400 hover:text-white transition-colors">3D Hanging Cubes</button>
+            <button id="btn-arch-hybrid" type="button" class="px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-400 hover:text-white transition-colors">Hybrid</button>
+          </div>
+        </div>
+        <p class="text-[11px] text-slate-400 hidden sm:block">240Hz Cannon · Suspended Winch Matrix · Dual-Hand 1€</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 pointer-events-auto">
+      <div class="glass-panel rounded-xl px-3 py-1.5 hidden xl:flex items-center gap-3 text-[11px] font-mono-tech">
+        <div class="flex flex-col"><span class="text-[9px] uppercase text-slate-400">Active</span><span id="stat-active" class="text-sky-300 font-semibold">0 / 900</span></div>
+        <div class="w-px h-6 bg-slate-700/60"></div>
+        <div class="flex flex-col"><span class="text-[9px] uppercase text-slate-400">Stroke</span><span id="stat-height" class="text-emerald-300 font-semibold">0.0 cm</span></div>
+        <div class="w-px h-6 bg-slate-700/60"></div>
+        <div class="flex flex-col"><span class="text-[9px] uppercase text-slate-400">Power</span><span id="stat-power" class="text-amber-300 font-semibold">280 W</span></div>
+        <div class="w-px h-6 bg-slate-700/60"></div>
+        <div class="flex flex-col"><span class="text-[9px] uppercase text-slate-400">Energy</span><span id="stat-wh" class="text-violet-300 font-semibold">0.00 Wh</span></div>
+        <div class="w-px h-6 bg-slate-700/60"></div>
+        <div class="flex flex-col"><span class="text-[9px] uppercase text-slate-400">Temp</span><span id="stat-temp" class="text-rose-300 font-semibold">34°C</span></div>
+        <div class="w-px h-6 bg-slate-700/60"></div>
+        <div class="flex flex-col"><span class="text-[9px] uppercase text-slate-400">Bus</span><span id="stat-fps" class="text-slate-200 font-semibold">60 Hz</span></div>
+      </div>
+
+      <button id="btn-cmdk" type="button" title="Command Palette (Ctrl+K)" class="glass-panel rounded-xl px-2 py-2 text-[10px] font-mono-tech text-slate-300 hover:text-white transition-colors hidden sm:flex items-center gap-1"><i data-lucide="search" class="w-3.5 h-3.5 text-sky-400"></i><span>⌘K</span></button>
+      <button id="btn-estop" type="button" title="Emergency E-Stop" class="glass-panel rounded-xl px-2 py-2 text-[10px] font-mono-tech font-bold text-rose-300 border-rose-500/40 hover:bg-rose-500/25 transition-colors">E-STOP</button>
+      <button id="btn-pause" type="button" title="Pause / Resume (Space)" class="glass-panel rounded-xl p-2 text-slate-300 hover:text-white transition-colors"><i id="icon-pause" data-lucide="pause" class="w-4 h-4"></i></button>
+      <button id="btn-split" type="button" title="Split-Screen Telepresence" class="glass-panel rounded-xl px-2.5 py-2 text-xs font-medium text-slate-300 hover:text-white transition-colors flex items-center gap-1.5"><i data-lucide="columns-2" class="w-4 h-4 text-sky-400"></i><span class="hidden md:inline">Split</span></button>
+      <button id="btn-xray" type="button" title="X-Ray Actuator Cutaway (X)" class="glass-panel rounded-xl px-2.5 py-2 text-xs font-medium text-slate-300 hover:text-white transition-colors flex items-center gap-1.5"><i data-lucide="layers" class="w-4 h-4 text-amber-400"></i><span class="hidden md:inline">X-Ray</span></button>
+      <button id="btn-scope" type="button" title="Telemetry Oscilloscope" class="glass-panel rounded-xl px-2.5 py-2 text-xs font-medium text-slate-300 hover:text-white transition-colors flex items-center gap-1.5"><i data-lucide="activity" class="w-4 h-4 text-emerald-400"></i><span class="hidden md:inline">Scope</span></button>
+      <button id="btn-cinema" type="button" title="Cinema Mini-HUD" class="glass-panel rounded-xl p-2 text-slate-300 hover:text-white transition-colors"><i data-lucide="maximize-2" class="w-4 h-4"></i></button>
+      <button id="btn-tour" type="button" title="Guide & Shortcuts" class="glass-panel rounded-xl p-2 text-slate-300 hover:text-white transition-colors"><i data-lucide="help-circle" class="w-4 h-4"></i></button>
+      <button id="btn-audio" type="button" title="Spatial Audio (M)" class="glass-panel rounded-xl p-2 text-slate-300 hover:text-white transition-colors"><i id="icon-audio" data-lucide="volume-x" class="w-4 h-4"></i></button>
+      <button id="btn-toggle-panel" type="button" title="Toggle Controls" class="glass-panel rounded-xl p-2 text-slate-300 hover:text-white transition-colors"><i data-lucide="sliders-horizontal" class="w-4 h-4"></i></button>
+    </div>
+  </header>
+
+  <!-- Bottom Left Stack: Depth Sensor PiP + Scope -->
+  <div id="bottom-left-hud" class="fixed bottom-3 left-3 z-20 flex items-end gap-2.5 pointer-events-none">
+    <aside id="depth-pip" class="glass-panel rounded-xl p-2.5 w-40 sm:w-44 pointer-events-auto transition-all">
+      <div class="flex items-center justify-between mb-1.5">
+        <div class="flex items-center gap-1.5">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="text-[10px] font-mono-tech uppercase tracking-wider text-slate-300">Depth Sensor</span>
+        </div>
+        <span class="text-[9px] font-mono-tech text-slate-400">30×30 HD</span>
+      </div>
+      <canvas id="depth-canvas" width="300" height="300" class="w-full aspect-square rounded-lg bg-slate-950/90 border border-slate-800/80"></canvas>
+      <div class="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
+        <span id="pip-hint">Move cursor on table</span>
+        <span id="pip-force" class="font-mono-tech text-sky-400">1.08 N</span>
+      </div>
+    </aside>
+
+    <aside id="scope-panel" class="hidden glass-panel rounded-xl p-2.5 w-64 sm:w-72 pointer-events-auto">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-[10px] font-mono-tech uppercase tracking-wider text-slate-300">60Hz Telemetry Scope</span>
+        <div class="flex items-center gap-2 text-[9px] font-mono-tech">
+          <span class="text-amber-300">● W</span>
+          <span class="text-sky-300">● Pins</span>
+          <span class="text-emerald-300">● m/s</span>
+        </div>
+      </div>
+      <canvas id="scope-canvas" width="260" height="92" class="w-full h-24 rounded-lg bg-slate-950/90 border border-slate-800/80"></canvas>
+      <div class="mt-1.5 flex items-center justify-between text-[10px] font-mono-tech text-slate-400">
+        <span id="perf-ms">Step: 1.2 ms</span>
+        <button id="btn-export-csv" type="button" class="text-sky-400 hover:text-sky-300">Export CSV</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Control Dock (Right) with 4 Clean Tabs -->
+  <aside id="control-panel" class="fixed top-16 right-3 bottom-3 z-20 w-72 sm:w-80 glass-panel rounded-2xl p-3 flex flex-col gap-2.5 overflow-hidden transition-transform duration-200">
+    <!-- Top Dock Tabs -->
+    <div class="grid grid-cols-4 gap-1 bg-slate-950/70 p-1 rounded-xl border border-slate-800/80 shrink-0">
+      <button type="button" data-tab="ctrl" class="dock-tab py-1.5 rounded-lg text-[10px] font-semibold bg-sky-500/25 text-white">Control</button>
+      <button type="button" data-tab="apps" class="dock-tab py-1.5 rounded-lg text-[10px] font-semibold text-slate-400 hover:text-white">Lab Apps</button>
+      <button type="button" data-tab="phys" class="dock-tab py-1.5 rounded-lg text-[10px] font-semibold text-slate-400 hover:text-white">Physics/HW</button>
+      <button type="button" data-tab="fx" class="dock-tab py-1.5 rounded-lg text-[10px] font-semibold text-slate-400 hover:text-white">Render/IO</button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto custom-scroll pr-0.5 flex flex-col gap-3">
+      <!-- TAB 1: CONTROL & CV -->
+      <div id="tab-ctrl" class="dock-pane flex flex-col gap-3">
+        <div>
+          <div class="text-[10px] font-mono-tech uppercase tracking-wider text-slate-400 mb-1.5">Simulation Mode</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-mode="telepresence" class="mode-btn px-2 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border bg-sky-500/20 border-sky-400/50 text-white"><i data-lucide="hand" class="w-3.5 h-3.5 text-sky-400"></i><span>Telepresence</span></button>
+            <button type="button" data-mode="affordances" class="mode-btn px-2 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border bg-slate-900/60 border-slate-700/50 text-slate-300"><i data-lucide="toggle-right" class="w-3.5 h-3.5 text-emerald-400"></i><span>Physical UI</span></button>
+            <button type="button" data-mode="wave" class="mode-btn px-2 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border bg-slate-900/60 border-slate-700/50 text-slate-300"><i data-lucide="waves" class="w-3.5 h-3.5 text-violet-400"></i><span>Wave &amp; Terrain</span></button>
+            <button type="button" data-mode="sculpt" class="mode-btn px-2 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 border bg-slate-900/60 border-slate-700/50 text-slate-300"><i data-lucide="paintbrush" class="w-3.5 h-3.5 text-amber-400"></i><span>Sculpt Pins</span></button>
+            <button type="button" data-mode="probe" class="mode-btn col-span-2 px-2 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 border bg-slate-900/60 border-slate-700/50 text-slate-300"><i data-lucide="gauge" class="w-3.5 h-3.5 text-rose-400"></i><span>Bidirectional Force Probe (1.08 N)</span></button>
+          </div>
+        </div>
+
+        <!-- Telepresence Sub-panel -->
+        <div id="section-telepresence" class="flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-medium text-slate-200">Auto-Demo Hand</span>
+            <button id="btn-autodemo" type="button" class="px-2.5 py-1 rounded-md text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-400/40">Active</button>
+          </div>
+          <button id="btn-webcam" type="button" class="w-full py-1.5 px-2.5 rounded-lg text-xs font-medium bg-slate-900/80 hover:bg-slate-800 border border-slate-700/70 text-slate-200 flex items-center justify-center gap-2">
+            <i data-lucide="camera" class="w-3.5 h-3.5 text-emerald-400"></i>
+            <span id="webcam-btn-text">Enable Webcam Hand Tracking</span>
+          </button>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-pose="palm" class="pose-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-sky-500/20 border-sky-400/40 text-white">Open Palm</button>
+            <button type="button" data-pose="cup" class="pose-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Cup / Cradle</button>
+            <button type="button" data-pose="point" class="pose-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Point / Poke</button>
+            <button type="button" data-pose="dual" class="pose-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Two Hands</button>
+          </div>
+          <div>
+            <div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Hand Elevation</span><span id="val-hand-height" class="font-mono-tech text-sky-300">82%</span></div>
+            <input id="slider-hand-height" type="range" min="25" max="100" value="82" class="w-full" />
+          </div>
+          <!-- CV Precision Calibration -->
+          <div class="bg-slate-950/70 border border-slate-800/80 rounded-xl p-2 flex flex-col gap-1.5">
+            <div class="text-[10px] font-mono-tech uppercase text-slate-400">CV Precision &amp; 1€ Filter</div>
+            <div class="flex justify-between text-[10px]"><span class="text-slate-400">1€ MinCutoff</span><span id="val-1e-cut" class="font-mono-tech text-sky-300">1.2 Hz</span></div>
+            <input id="slider-1e-cut" type="range" min="2" max="40" value="12" class="w-full" />
+            <div class="grid grid-cols-2 gap-1 mt-1">
+              <button id="btn-kalman" type="button" class="px-1.5 py-1 rounded text-[10px] border bg-sky-500/20 border-sky-400/40 text-sky-200">Kalman Pred ON</button>
+              <button id="btn-tof-noise" type="button" class="px-1.5 py-1 rounded text-[10px] border bg-slate-900 border-slate-700 text-slate-300">ToF Noise OFF</button>
+              <button id="btn-pinch-grab" type="button" class="px-1.5 py-1 rounded text-[10px] border bg-emerald-500/20 border-emerald-400/40 text-emerald-200">Pinch Grab ON</button>
+              <button id="btn-optflow" type="button" class="px-1.5 py-1 rounded text-[10px] border bg-slate-900 border-slate-700 text-slate-300">Optical Tilt OFF</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Physical UI Sub-panel -->
+        <div id="section-affordances" class="hidden flex-col gap-2.5">
+          <p class="text-[11px] text-slate-400">Physical sliders &amp; buttons emerge from the flat table.</p>
+          <div><div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Physical Slider A</span><span id="val-ui-a" class="font-mono-tech text-emerald-300">65%</span></div><input id="slider-ui-a" type="range" min="0" max="100" value="65" class="w-full" /></div>
+          <div><div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Physical Slider B</span><span id="val-ui-b" class="font-mono-tech text-emerald-300">35%</span></div><input id="slider-ui-b" type="range" min="0" max="100" value="35" class="w-full" /></div>
+          <button id="btn-ui-pulse" type="button" class="w-full py-1.5 rounded-lg text-xs font-medium bg-emerald-500/20 border border-emerald-400/40 text-emerald-200">Actuate Tactile Pulse</button>
+        </div>
+
+        <!-- Wave & Terrain Sub-panel -->
+        <div id="section-wave" class="hidden flex-col gap-2.5">
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-wave="ripple" class="wave-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-violet-500/20 border-violet-400/40 text-white">Ripple</button>
+            <button type="button" data-wave="city" class="wave-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Urban Grid</button>
+            <button type="button" data-wave="peaks" class="wave-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Gaussian</button>
+            <button type="button" data-wave="vortex" class="wave-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Spiral</button>
+            <button type="button" data-wave="pageturn" class="wave-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Page Turner</button>
+            <button type="button" data-wave="cradle" class="wave-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Phone Cradle</button>
+          </div>
+          <div><div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Amplitude</span><span id="val-wave-amp" class="font-mono-tech text-violet-300">75%</span></div><input id="slider-wave-amp" type="range" min="10" max="100" value="75" class="w-full" /></div>
+          <div><div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Frequency</span><span id="val-wave-freq" class="font-mono-tech text-violet-300">1.2×</span></div><input id="slider-wave-freq" type="range" min="4" max="30" value="12" class="w-full" /></div>
+          <div><div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Speed</span><span id="val-wave-speed" class="font-mono-tech text-violet-300">1.0×</span></div><input id="slider-wave-speed" type="range" min="0" max="25" value="10" class="w-full" /></div>
+        </div>
+
+        <!-- Sculpt Sub-panel -->
+        <div id="section-sculpt" class="hidden flex-col gap-2.5">
+          <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" data-brush="raise" class="brush-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-amber-500/20 border-amber-400/40 text-white">Raise</button>
+            <button type="button" data-brush="lower" class="brush-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Lower</button>
+            <button type="button" data-brush="smooth" class="brush-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Smooth</button>
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button id="btn-sym-mode" type="button" class="px-1.5 py-1 rounded text-[10px] border bg-slate-900 border-slate-700 text-slate-300">Sym: Off</button>
+            <button id="btn-undo" type="button" class="px-1.5 py-1 rounded text-[10px] border bg-slate-900 border-slate-700 text-slate-300">Undo</button>
+            <button id="btn-redo" type="button" class="px-1.5 py-1 rounded text-[10px] border bg-slate-900 border-slate-700 text-slate-300">Redo</button>
+          </div>
+          <div><div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Brush Radius</span><span id="val-brush-size" class="font-mono-tech text-amber-300">3.5</span></div><input id="slider-brush-size" type="range" min="15" max="70" value="35" class="w-full" /></div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <label class="py-1.5 px-2 rounded-lg text-[11px] font-medium bg-sky-500/15 border border-sky-400/40 text-sky-200 text-center cursor-pointer">Import STL/PNG<input id="file-import" type="file" accept=".png,.jpg,.jpeg,.webp,.stl,.obj" class="hidden" /></label>
+            <button id="btn-flatten" type="button" class="py-1.5 rounded-lg text-[11px] font-medium bg-slate-800 border border-slate-600/50 text-slate-200">Flatten Pin Bed</button>
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button id="btn-bake-wave" type="button" class="py-1 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-300">Bake Cur</button>
+            <button id="btn-invert-h" type="button" class="py-1 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-300">Invert</button>
+            <button id="btn-norm-h" type="button" class="py-1 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-300">Normalize</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-export-stl" type="button" class="py-1 rounded-lg text-[10px] font-medium bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">Export .STL</button>
+            <button id="btn-export-png" type="button" class="py-1 rounded-lg text-[10px] font-medium bg-violet-500/15 border border-violet-400/40 text-violet-200">Export Depth PNG</button>
+          </div>
+        </div>
+
+        <!-- 3D Hanging Cubes Sub-panel (Visible in 3D Hanging Cubes Architecture) -->
+        <div id="section-hanging" class="hidden flex-col gap-2.5 bg-slate-950/75 border border-sky-500/30 rounded-xl p-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-mono-tech uppercase tracking-wider text-sky-300">3D Suspended Winch Matrix</span>
+            <span class="text-[10px] font-mono-tech text-slate-400">144 Cubes</span>
+          </div>
+          <p class="text-[11px] text-slate-400 leading-relaxed">Move your cursor or webcam hand through the hanging cubes to push &amp; part them on their threads. <strong>Click &amp; hold</strong> (or pinch) to grab and manipulate cubes in 3D!</p>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-hang="curtain" class="hang-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-sky-500/20 border-sky-400/40 text-white">Free Curtain</button>
+            <button type="button" data-hang="sphere" class="hang-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">3D Sphere</button>
+            <button type="button" data-hang="helix" class="hang-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">DNA Helix</button>
+            <button type="button" data-hang="wave3d" class="hang-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">3D Ripple</button>
+          </div>
+          <div>
+            <div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Hand Depth (Y-Height)</span><span id="val-hang-y" class="font-mono-tech text-sky-300">3.2 m</span></div>
+            <input id="slider-hang-y" type="range" min="10" max="65" value="32" class="w-full" />
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-hang-zerog" type="button" class="py-1 rounded text-[10px] border bg-slate-900 border-slate-700 text-slate-300">Zero-G: OFF</button>
+            <button id="btn-hang-wind" type="button" class="py-1 rounded text-[10px] border bg-slate-900 border-slate-700 text-slate-300">Wind: OFF</button>
+            <button id="btn-hang-swat" type="button" class="py-1 rounded text-[10px] bg-amber-500/20 border border-amber-400/40 text-amber-200">Impulse Wave / Swat</button>
+            <button id="btn-hang-xyz" type="button" class="py-1 rounded text-[10px] bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">Export .XYZ</button>
+          </div>
+        </div>
+
+        <!-- Force Probe Sub-panel -->
+        <div id="section-probe" class="hidden flex-col gap-2.5">
+          <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-1.5 text-[11px] font-mono-tech">
+            <div class="flex justify-between"><span class="text-slate-400">Applied Force:</span><span id="probe-force-val" class="text-rose-300 font-semibold">0.00 N</span></div>
+            <div class="flex justify-between"><span class="text-slate-400">Pin Yield:</span><span id="probe-disp-val" class="text-sky-300 font-semibold">0.0 mm</span></div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden"><div id="probe-bar" class="h-full bg-rose-400" style="width: 0%"></div></div>
+          </div>
+          <div><div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Probe Force</span><span id="val-probe-stiff" class="font-mono-tech text-rose-300">1.50 N</span></div><input id="slider-probe-force" type="range" min="50" max="300" value="150" class="w-full" /></div>
+        </div>
+      </div>
+
+      <!-- TAB 2: LAB APPS (Equation Plotter, Game of Life, Braille, Audio FFT, Pinball, Maze) -->
+      <div id="tab-apps" class="dock-pane hidden flex-col gap-3">
+        <div class="text-[10px] font-mono-tech uppercase tracking-wider text-slate-400">Interactive MIT Lab Apps</div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button type="button" data-app="formula" class="app-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-200">3D Math Plotter</button>
+          <button type="button" data-app="gol" class="app-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-200">3D Game of Life</button>
+          <button type="button" data-app="braille" class="app-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-200">Braille / Text</button>
+          <button type="button" data-app="fft" class="app-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-200">Audio FFT 3D</button>
+          <button type="button" data-app="pinball" class="app-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-200">Tactile Pinball</button>
+          <button type="button" data-app="maze" class="app-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-200">A* Path Maze</button>
+          <button type="button" data-app="chladni" class="app-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-200">Chladni Plate</button>
+          <button type="button" data-app="rdiff" class="app-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-200">Reaction-Diff</button>
+        </div>
+
+        <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-2">
+          <label class="text-[10px] font-mono-tech text-slate-400">Formula z = f(x, y, t) [0..1]</label>
+          <input id="input-formula" type="text" value="0.5 + 0.4 * Math.sin(x*1.2 + t*2) * Math.cos(y*1.2)" class="w-full px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-[11px] font-mono-tech text-sky-300 outline-none" />
+          <button id="btn-run-formula" type="button" class="py-1 rounded bg-sky-500/20 border border-sky-400/40 text-[11px] text-sky-200">Run Formula</button>
+        </div>
+
+        <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-2">
+          <label class="text-[10px] font-mono-tech text-slate-400">Braille / Tactile Emboss Text</label>
+          <input id="input-braille" type="text" value="MIT" maxlength="10" class="w-full px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs font-mono-tech text-emerald-300 outline-none" />
+          <button id="btn-run-braille" type="button" class="py-1 rounded bg-emerald-500/20 border border-emerald-400/40 text-[11px] text-emerald-200">Extrude Braille</button>
+        </div>
+
+        <button id="btn-mic-fft" type="button" class="w-full py-1.5 rounded-lg text-xs font-medium bg-violet-500/20 border border-violet-400/40 text-violet-200">Toggle Mic Audio FFT</button>
+      </div>
+
+      <!-- TAB 3: PHYSICS & HARDWARE -->
+      <div id="tab-phys" class="dock-pane hidden flex-col gap-3">
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[10px] font-mono-tech uppercase tracking-wider text-slate-400">Rigid-Body Objects</span>
+            <button id="btn-reset-objects" type="button" class="text-[11px] text-sky-400 hover:text-sky-300 font-medium">Reset Drop</button>
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button type="button" data-obj="single" class="obj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-rose-500/20 border-rose-400/40 text-white">Red Ball</button>
+            <button type="button" data-obj="multi" class="obj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">3 Spheres</button>
+            <button type="button" data-obj="blocks" class="obj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Blocks</button>
+            <button type="button" data-obj="dominoes" class="obj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Dominoes</button>
+            <button type="button" data-obj="beads" class="obj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">60 Beads</button>
+            <button type="button" data-obj="cloth" class="obj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">XPBD Page</button>
+            <button type="button" data-obj="heavy" class="obj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Heavy Block</button>
+            <button type="button" data-obj="none" class="obj-btn col-span-2 px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Empty</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Gravity X-Tilt</span><span id="val-grav-tilt" class="font-mono-tech text-amber-300">0°</span></div>
+          <input id="slider-grav-tilt" type="range" min="-30" max="30" value="0" class="w-full" />
+        </div>
+        <div>
+          <div class="flex justify-between text-[11px] mb-1"><span class="text-slate-300">Time Scale (Bullet-Time)</span><span id="val-timescale" class="font-mono-tech text-sky-300">1.0×</span></div>
+          <input id="slider-timescale" type="range" min="10" max="200" value="100" class="w-full" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-magnet" type="button" class="px-2 py-1.5 rounded-lg text-[10px] border bg-slate-900 border-slate-700 text-slate-300">Magnetic OFF</button>
+          <button id="btn-substep" type="button" class="px-2 py-1.5 rounded-lg text-[10px] border bg-sky-500/20 border-sky-400/40 text-sky-200">240Hz Substep</button>
+        </div>
+
+        <!-- Hardware PID & Diagnostics -->
+        <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-2">
+          <div class="text-[10px] font-mono-tech uppercase text-slate-400">Hardware PID &amp; Diagnostics</div>
+          <div><div class="flex justify-between text-[10px]"><span class="text-slate-400">PID Gain (Kp)</span><span id="val-pid-kp" class="font-mono-tech text-amber-300">1.0×</span></div><input id="slider-pid-kp" type="range" min="3" max="20" value="10" class="w-full" /></div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button id="btn-self-test" type="button" class="py-1 rounded text-[10px] bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">Self-Test Sweep</button>
+            <button id="btn-stress-test" type="button" class="py-1 rounded text-[10px] bg-rose-500/15 border border-rose-400/40 text-rose-200">Thermal Stress</button>
+            <button id="btn-jam-pin" type="button" class="py-1 rounded text-[10px] bg-amber-500/15 border border-amber-400/40 text-amber-200">Inject Pin Jam</button>
+            <button id="btn-clear-jams" type="button" class="py-1 rounded text-[10px] bg-slate-800 border border-slate-700 text-slate-300">Clear Faults</button>
+            <button id="btn-rs485" type="button" class="py-1 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-300">RS485 5-Bus: OFF</button>
+            <button id="btn-webserial" type="button" class="py-1 rounded text-[10px] bg-sky-500/15 border border-sky-400/40 text-sky-200">WebSerial HW</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: RENDER, COLORMAPPED OVERLAYS & I/O -->
+      <div id="tab-fx" class="dock-pane hidden flex-col gap-3">
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[10px] font-mono-tech uppercase tracking-wider text-slate-400">Overhead Projector</span>
+            <div class="flex gap-1">
+              <button id="btn-cinema-lens" type="button" class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 text-violet-200">Cinema FX</button>
+              <button id="btn-bloom" type="button" class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-200">Bloom ON</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button type="button" data-proj="classic" class="proj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-sky-500/20 border-sky-400/40 text-white">MIT White</button>
+            <button type="button" data-proj="cyan" class="proj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Tele-Cyan</button>
+            <button type="button" data-proj="thermal" class="proj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Thermal</button>
+            <button type="button" data-proj="viridis" class="proj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Viridis</button>
+            <button type="button" data-proj="contour" class="proj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Contours</button>
+            <button type="button" data-proj="duty" class="proj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Duty Heat</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="text-[10px] font-mono-tech uppercase tracking-wider text-slate-400 mb-1.5">Studio Lighting Preset</div>
+          <div class="grid grid-cols-3 gap-1">
+            <button type="button" data-hdr="lab" class="hdr-btn px-1.5 py-1.5 rounded-lg text-[10px] border bg-sky-500/20 border-sky-400/40 text-white">MIT Lab</button>
+            <button type="button" data-hdr="darkroom" class="hdr-btn px-1.5 py-1.5 rounded-lg text-[10px] border bg-slate-900 border-slate-700 text-slate-300">Darkroom</button>
+            <button type="button" data-hdr="neon" class="hdr-btn px-1.5 py-1.5 rounded-lg text-[10px] border bg-slate-900 border-slate-700 text-slate-300">Cyber</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="text-[10px] font-mono-tech uppercase tracking-wider text-slate-400 mb-1.5">Camera Angle</div>
+          <div class="grid grid-cols-4 gap-1">
+            <button type="button" data-cam="hero" class="cam-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-800/80 border-slate-600/50 text-slate-200">Hero</button>
+            <button type="button" data-cam="low" class="cam-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Low</button>
+            <button type="button" data-cam="top" class="cam-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Top</button>
+            <button type="button" data-cam="side" class="cam-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300">Side</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1.5">
+          <button id="btn-shot" type="button" class="py-1.5 rounded-lg text-[11px] font-medium bg-sky-500/15 border border-sky-400/40 text-sky-200">4K Snapshot</button>
+          <button id="btn-rec" type="button" class="py-1.5 rounded-lg text-[11px] font-medium bg-rose-500/15 border border-rose-400/40 text-rose-200">Record WebM</button>
+        </div>
+        <div class="bg-slate-950/75 border border-slate-800 rounded-xl p-2 flex flex-col gap-1.5">
+          <div class="flex items-center justify-between text-[10px] font-mono-tech text-slate-400">
+            <span>Keyframe Sequencer</span>
+            <span id="kf-count" class="text-sky-300">0 keys</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1">
+            <button id="btn-kf-add" type="button" class="py-1 rounded text-[10px] bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">+ Key</button>
+            <button id="btn-kf-play" type="button" class="py-1 rounded text-[10px] bg-sky-500/15 border border-sky-400/40 text-sky-200">Play Seq</button>
+            <button id="btn-kf-clear" type="button" class="py-1 rounded text-[10px] bg-slate-800 border border-slate-700 text-slate-300">Clear</button>
+          </div>
+          <div class="grid grid-cols-2 gap-1">
+            <button id="btn-turntable" type="button" class="py-1 rounded text-[10px] bg-slate-900 border border-slate-700 text-slate-300">Turntable: OFF</button>
+            <button id="btn-share-url" type="button" class="py-1 rounded text-[10px] bg-sky-500/15 border border-sky-400/40 text-sky-200">Share Link</button>
+          </div>
+          <div><div class="flex justify-between text-[10px] mb-0.5"><span class="text-slate-400">Camera FOV</span><span id="val-fov" class="font-mono-tech text-sky-300">42°</span></div><input id="slider-fov" type="range" min="24" max="78" value="42" class="w-full" /></div>
+          <button id="btn-webxr" type="button" class="w-full py-1 rounded text-[10px] bg-violet-500/15 border border-violet-400/40 text-violet-200">Enter WebXR 1:1 Scale</button>
+        </div>
+
+        <div>
+          <div class="text-[10px] font-mono-tech uppercase tracking-wider text-slate-400 mb-1">Bookmarks (LocalStorage)</div>
+          <div class="grid grid-cols-6 gap-1">
+            <button type="button" data-slot="1" class="slot-btn py-1 rounded text-[10px] font-mono-tech bg-slate-900 border border-slate-700 text-slate-300">1</button>
+            <button type="button" data-slot="2" class="slot-btn py-1 rounded text-[10px] font-mono-tech bg-slate-900 border border-slate-700 text-slate-300">2</button>
+            <button type="button" data-slot="3" class="slot-btn py-1 rounded text-[10px] font-mono-tech bg-slate-900 border border-slate-700 text-slate-300">3</button>
+            <button type="button" data-slot="4" class="slot-btn py-1 rounded text-[10px] font-mono-tech bg-slate-900 border border-slate-700 text-slate-300">4</button>
+            <button type="button" data-slot="5" class="slot-btn py-1 rounded text-[10px] font-mono-tech bg-slate-900 border border-slate-700 text-slate-300">5</button>
+            <button type="button" data-slot="6" class="slot-btn py-1 rounded text-[10px] font-mono-tech bg-slate-900 border border-slate-700 text-slate-300">6</button>
+          </div>
+          <div class="text-[9px] text-slate-500 mt-1">Click to load · Shift+Click to save slot</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pt-2 border-t border-slate-800/80 text-[10px] text-slate-400 flex items-center justify-between shrink-0">
+      <span>Space: Pause · 1-5: Modes</span>
+      <span class="font-mono-tech text-slate-500">Pro v3</span>
+    </div>
+  </aside>
+
+  <script>
+    (function () {
+      'use strict';
+      if (window.lucide) window.lucide.createIcons();
+
+      // =========================================================================
+      // 1. CONSTANTS & STATE
+      // =========================================================================
+      const GRID_N = 30;
+      const TOTAL_PINS = GRID_N * GRID_N;
+      const PIN_PITCH = 0.28;
+      const PIN_SIZE = 0.232;
+      const PIN_BASE_H = 1.65;
+      const MAX_STROKE = 2.6;
+      const TABLE_HALF = (GRID_N * PIN_PITCH) / 2;
+      const UP_SPEED = 8.2;
+      const DOWN_SPEED = 12.3;
+
+      const state = {
+        arch: 'pins', // 'pins' (2.5D Table) | 'hanging' (3D Suspended Cubes)
+        hangPreset: 'curtain',
+        hangHandY: 3.2,
+        hangGrabbing: false,
+        mode: 'telepresence',
+        labApp: null, // null | formula | gol | braille | fft | pinball | maze | selftest | stress
+        paused: false,
+        timeScale: 1.0,
+        autoDemo: true,
+        handPose: 'palm',
+        handElevation: 0.82,
+        handX: 0, handZ: 0, prevHandX: 0, prevHandZ: 0, handVelX: 0, handVelZ: 0,
+        handActive: false,
+
+        webcamActive: false,
+        webcamLandmarksList: [],
+        oneEuroMinCutoff: 1.2,
+        kalmanPred: true,
+        tofNoise: false,
+        pinchGrab: true,
+        opticalTilt: false,
+
+        splitScreen: false,
+        latencyMs: 15,
+        xrayMode: false,
+        scopeOpen: false,
+        cinemaMode: false,
+        bloomEnabled: true,
+
+        uiSliderA: 0.65, uiSliderB: 0.35, uiPulseTime: -10,
+        waveType: 'ripple', waveAmp: 0.75, waveFreq: 1.2, waveSpeed: 1.0,
+        sculptBrush: 'raise', sculptRadius: 3.5, sculptSym: 0, // 0=off, 1=X, 2=XY
+        isPointerDownOnTable: false,
+
+        probeActive: false, probeX: 0, probeZ: 0, probeForceN: 1.5,
+        objectMode: 'single',
+        magnetic: false,
+        substep240: true,
+        pidKp: 1.0,
+
+        projectorMode: 'classic',
+        hdrPreset: 'lab',
+        audioEnabled: false,
+        panelOpen: true,
+        coilTempC: 34.0,
+        energyWh: 0,
+        time: 0
+      };
+
+      const targetH = new Float32Array(TOTAL_PINS);
+      const delayedH = new Float32Array(TOTAL_PINS);
+      const currentH = new Float32Array(TOTAL_PINS);
+      const prevH = new Float32Array(TOTAL_PINS);
+      const pinVel = new Float32Array(TOTAL_PINS);
+      const sculptBuffer = new Float32Array(TOTAL_PINS);
+      const dutyAccum = new Float32Array(TOTAL_PINS);
+      const jammedPins = new Uint8Array(TOTAL_PINS);
+
+      const undoStack = [];
+      const redoStack = [];
+      function pushUndo() {
+        undoStack.push(new Float32Array(sculptBuffer));
+        if (undoStack.length > 30) undoStack.shift();
+        redoStack.length = 0;
+      }
+
+      const LATENCY_SLOTS = 16;
+      const latencyQueue = Array.from({ length: LATENCY_SLOTS }, () => new Float32Array(TOTAL_PINS));
+      let latencyWriteIdx = 0;
+
+      // Multi-Tab BroadcastChannel Telepresence Sync
+      let bc = null;
+      try {
+        bc = new BroadcastChannel('inform_telepresence_sync');
+        bc.onmessage = (e) => {
+          if (e.data && e.data.type === 'hand' && !state.handActive && !state.webcamActive) {
+            state.handX = e.data.x; state.handZ = e.data.z;
+          }
+        };
+      } catch (_) {}
+
+      function showToast(msg) {
+        const t = document.getElementById('toast');
+        t.textContent = msg;
+        t.classList.remove('hidden');
+        clearTimeout(t._timer);
+        t._timer = setTimeout(() => t.classList.add('hidden'), 3000);
+      }
+
+      // =========================================================================
+      // 2. SPATIAL AUDIO + MIC FFT
+      // =========================================================================
+      let audioCtx = null, servoGain = null, servoOsc1 = null, servoOsc2 = null, servoPanner = null;
+      let micAnalyser = null, micData = null, micStream = null;
+
+      function initAudio() {
+        if (audioCtx) return;
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audioCtx = new AC();
+        servoOsc1 = audioCtx.createOscillator();
+        servoOsc2 = audioCtx.createOscillator();
+        const filter = audioCtx.createBiquadFilter();
+        servoGain = audioCtx.createGain();
+        servoPanner = audioCtx.createPanner ? audioCtx.createPanner() : null; if (servoPanner) { servoPanner.panningModel = 'HRTF'; servoPanner.distanceModel = 'inverse'; }
+
+        servoOsc1.type = 'triangle'; servoOsc1.frequency.value = 112;
+        servoOsc2.type = 'sawtooth'; servoOsc2.frequency.value = 224;
+        const g2 = audioCtx.createGain(); g2.gain.value = 0.25;
+        filter.type = 'lowpass'; filter.frequency.value = 420;
+        servoGain.gain.value = 0;
+
+        servoOsc1.connect(filter); servoOsc2.connect(g2); g2.connect(filter); filter.connect(servoGain);
+        if (servoPanner) { servoGain.connect(servoPanner); servoPanner.connect(audioCtx.destination); }
+        else servoGain.connect(audioCtx.destination);
+        servoOsc1.start(); servoOsc2.start();
+      }
+
+      function playFoley(material, intensity, pan = 0) {
+        if (!state.audioEnabled || !audioCtx || audioCtx.state !== 'running') return;
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        const panner = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
+        if (panner) panner.pan.value = Math.max(-1, Math.min(1, pan));
+        if (material === 'wood') {
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(380 + intensity * 180, now);
+          osc.frequency.exponentialRampToValueAtTime(110, now + 0.045);
+          g.gain.setValueAtTime(Math.min(0.12, intensity * 0.06), now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+        } else {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(220 + intensity * 120, now);
+          osc.frequency.exponentialRampToValueAtTime(68, now + 0.065);
+          g.gain.setValueAtTime(Math.min(0.14, intensity * 0.08), now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+        }
+        osc.connect(g);
+        if (panner) { g.connect(panner); panner.connect(audioCtx.destination); } else g.connect(audioCtx.destination);
+        osc.start(now); osc.stop(now + 0.075);
+      }
+
+      async function toggleMicFFT() {
+        if (micStream) {
+          micStream.getTracks().forEach(t => t.stop());
+          micStream = null; micAnalyser = null;
+          showToast('Microphone FFT disabled');
+          return;
+        }
+        try {
+          initAudio();
+          if (audioCtx.state === 'suspended') await audioCtx.resume();
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const src = audioCtx.createMediaStreamSource(micStream);
+          micAnalyser = audioCtx.createAnalyser();
+          micAnalyser.fftSize = 64;
+          micData = new Uint8Array(micAnalyser.frequencyBinCount);
+          src.connect(micAnalyser);
+          state.labApp = 'fft';
+          showToast('Live Microphone 3D FFT active');
+        } catch (_) {
+          state.labApp = 'fft';
+          showToast('Mic unavailable — running synthetic audio FFT');
+        }
+      }
+
+      // =========================================================================
+      // 3. THREE.JS HD SCENE, STUDIO HDRI & POST-FX
+      // =========================================================================
+      const container = document.getElementById('viewport');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x06080d);
+      scene.fog = new THREE.FogExp2(0x06080d, 0.020);
+
+      const camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.1, 120);
+      const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      container.appendChild(renderer.domElement);
+
+      (function buildStudioEnv() {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        pmrem.compileEquirectangularShader();
+        const envScene = new THREE.Scene();
+        envScene.background = new THREE.Color(0x0b101b);
+        const s1 = new THREE.Mesh(new THREE.PlaneGeometry(18, 4), new THREE.MeshBasicMaterial({ color: 0xe0f2fe, side: THREE.DoubleSide }));
+        s1.position.set(0, 12, 8); s1.rotation.x = Math.PI / 3;
+        const s2 = new THREE.Mesh(new THREE.PlaneGeometry(14, 3), new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide }));
+        s2.position.set(-10, 6, -8); s2.lookAt(0, 0, 0);
+        const s3 = new THREE.Mesh(new THREE.PlaneGeometry(12, 3), new THREE.MeshBasicMaterial({ color: 0xfef3c7, side: THREE.DoubleSide }));
+        s3.position.set(10, 8, -4); s3.lookAt(0, 0, 0);
+        envScene.add(s1, s2, s3);
+        const rt = pmrem.fromScene(envScene, 0.04);
+        scene.environment = rt.texture;
+        pmrem.dispose();
+      })();
+
+      let composer = null, bloomPass = null;
+      let cinemaPass = null;
+      if (THREE.EffectComposer && THREE.RenderPass && THREE.UnrealBloomPass) {
+        composer = new THREE.EffectComposer(renderer);
+        composer.addPass(new THREE.RenderPass(scene, camera));
+        bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(container.clientWidth, container.clientHeight), 0.28, 0.55, 0.88);
+        composer.addPass(bloomPass);
+        if (THREE.ShaderPass) {
+          cinemaPass = new THREE.ShaderPass({
+            uniforms: { tDiffuse: { value: null }, uEnabled: { value: 1.0 } },
+            vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+            fragmentShader: `
+              uniform sampler2D tDiffuse;
+              uniform float uEnabled;
+              varying vec2 vUv;
+              void main(){
+                if (uEnabled < 0.5) { gl_FragColor = texture2D(tDiffuse, vUv); return; }
+                vec2 dist = vUv - 0.5;
+                float r2 = dot(dist, dist);
+                vec2 ca = dist * 0.0028 * r2;
+                float r = texture2D(tDiffuse, vUv + ca).r;
+                float g = texture2D(tDiffuse, vUv).g;
+                float b = texture2D(tDiffuse, vUv - ca).b;
+                vec3 col = vec3(r, g, b);
+                // AgX-inspired soft highlight rolloff + optical lens vignette
+                col = col / (col + vec3(0.18));
+                col = pow(col, vec3(0.95));
+                float vig = smoothstep(0.85, 0.22, length(dist));
+                col *= mix(0.68, 1.04, vig);
+                gl_FragColor = vec4(col, 1.0);
+              }
+            `
+          });
+          composer.addPass(cinemaPass);
+        }
+      }
+
+      const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.5);
+      scene.add(hemiLight);
+      const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.3);
+      keyLight.position.set(8, 15, 9);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(2048, 2048);
+      keyLight.shadow.camera.near = 2; keyLight.shadow.camera.far = 36;
+      const d = 8.5;
+      keyLight.shadow.camera.left = -d; keyLight.shadow.camera.right = d;
+      keyLight.shadow.camera.top = d; keyLight.shadow.camera.bottom = -d;
+      keyLight.shadow.bias = -0.0005;
+      scene.add(keyLight);
+      const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.7);
+      rimLight.position.set(-10, 8, -10);
+      scene.add(rimLight);
+
+      const projCanvas = document.createElement('canvas');
+      projCanvas.width = 256; projCanvas.height = 256;
+      const projCtx = projCanvas.getContext('2d');
+      const projTexture = new THREE.CanvasTexture(projCanvas);
+
+      const projectorLight = new THREE.SpotLight(0xffffff, 1.45, 22, Math.PI / 4.0, 0.35, 1.0);
+      projectorLight.position.set(0, 10.2, 0);
+      projectorLight.map = projTexture;
+      projectorLight.castShadow = true;
+      projectorLight.shadow.mapSize.set(1024, 1024);
+      scene.add(projectorLight, projectorLight.target);
+
+      function updateProjectorTexture() {
+        projCtx.fillStyle = state.projectorMode === 'classic' ? '#f8fafc' : state.projectorMode === 'cyan' ? '#bae6fd' : '#fed7aa';
+        projCtx.fillRect(0, 0, 256, 256);
+        projCtx.strokeStyle = 'rgba(56,189,248,0.22)';
+        projCtx.lineWidth = 1;
+        for (let i = 0; i <= 30; i += 5) {
+          const p = (i / 30) * 256;
+          projCtx.beginPath(); projCtx.moveTo(p, 0); projCtx.lineTo(p, 256); projCtx.stroke();
+          projCtx.beginPath(); projCtx.moveTo(0, p); projCtx.lineTo(256, p); projCtx.stroke();
+        }
+        if (state.mode === 'affordances') {
+          projCtx.fillStyle = 'rgba(16, 185, 129, 0.8)';
+          projCtx.font = 'bold 14px monospace';
+          projCtx.fillText('SLIDER A', 30, 24);
+          projCtx.fillText('SLIDER B', 102, 24);
+          projCtx.fillText('PULSE', 194, 24);
+        }
+        projTexture.needsUpdate = true;
+      }
+
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(80, 80),
+        new THREE.MeshStandardMaterial({ color: 0x080b12, roughness: 0.85, metalness: 0.15 })
+      );
+      floor.rotation.x = -Math.PI / 2; floor.position.y = -3.4; floor.receiveShadow = true;
+      scene.add(floor);
+      const gridHelper = new THREE.GridHelper(44, 44, 0x1e293b, 0x0f172a);
+      gridHelper.position.y = -3.39;
+      scene.add(gridHelper);
+
+      // =========================================================================
+      // 4. CHASSIS, X-RAY BAY & OVERHEAD GANTRY
+      // =========================================================================
+      const tableGroup = new THREE.Group();
+      scene.add(tableGroup);
+      const chassisMat = new THREE.MeshStandardMaterial({ color: 0x141923, roughness: 0.38, metalness: 0.72, transparent: true, opacity: 1.0 });
+      const trimMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.28, metalness: 0.85, transparent: true, opacity: 1.0 });
+      const outerW = TABLE_HALF * 2 + 1.15;
+
+      const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(outerW, 2.2, outerW), chassisMat);
+      bodyMesh.position.y = -1.1; bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
+      tableGroup.add(bodyMesh);
+
+      const borderT = 0.52, borderH = 0.22;
+      const b1 = new THREE.Mesh(new THREE.BoxGeometry(outerW, borderH, borderT), trimMat);
+      b1.position.set(0, 0.06, TABLE_HALF + borderT / 2 + 0.04);
+      const b2 = b1.clone(); b2.position.z = -(TABLE_HALF + borderT / 2 + 0.04);
+      const b3 = new THREE.Mesh(new THREE.BoxGeometry(borderT, borderH, TABLE_HALF * 2 + 0.1), trimMat);
+      b3.position.set(TABLE_HALF + borderT / 2 + 0.04, 0.06, 0);
+      const b4 = b3.clone(); b4.position.x = -(TABLE_HALF + borderT / 2 + 0.04);
+      [b1, b2, b3, b4].forEach(b => { b.castShadow = true; b.receiveShadow = true; tableGroup.add(b); });
+
+      const legGeo = new THREE.BoxGeometry(0.45, 1.2, 0.45);
+      const legOffset = outerW / 2 - 0.55;
+      [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(([sx, sz]) => {
+        const leg = new THREE.Mesh(legGeo, trimMat);
+        leg.position.set(sx * legOffset, -2.8, sz * legOffset); leg.castShadow = true;
+        tableGroup.add(leg);
+      });
+
+      const internalGroup = new THREE.Group();
+      tableGroup.add(internalGroup);
+      const pcbMat = new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.45, metalness: 0.4 });
+      const ledMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+      const busMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.25, metalness: 0.9 });
+      for (let r = 0; r < GRID_N; r++) {
+        const z = (r - (GRID_N - 1) / 2) * PIN_PITCH;
+        const pcb = new THREE.Mesh(new THREE.BoxGeometry(TABLE_HALF * 1.9, 0.06, 0.12), pcbMat);
+        pcb.position.set(0, -1.75, z); internalGroup.add(pcb);
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, 0.04), ledMat);
+        led.position.set(TABLE_HALF * 0.92, -1.71, z); internalGroup.add(led);
+      }
+      const busL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, TABLE_HALF * 1.95), busMat);
+      busL.position.set(-TABLE_HALF * 0.96, -1.92, 0);
+      const busR = busL.clone(); busR.position.x = TABLE_HALF * 0.96;
+      internalGroup.add(busL, busR);
+
+      const archMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.32, metalness: 0.8 });
+      const pillarGeo = new THREE.CylinderGeometry(0.11, 0.13, 10.4, 16);
+      const pLeft = new THREE.Mesh(pillarGeo, archMat); pLeft.position.set(-(outerW / 2 - 0.22), 5.1, -(outerW / 2 - 0.22));
+      const pRight = pLeft.clone(); pRight.position.x = (outerW / 2 - 0.22);
+      const crossbar = new THREE.Mesh(new THREE.BoxGeometry(outerW - 0.2, 0.2, 0.26), archMat); crossbar.position.set(0, 10.25, -(outerW / 2 - 0.22));
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, outerW / 2 + 0.1), archMat); arm.position.set(0, 10.25, -(outerW / 4 - 0.1));
+      const pod = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.36, 0.9), archMat); pod.position.set(0, 10.15, 0);
+      const lensGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.08, 24), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+      lensGlow.position.set(0, 9.95, 0);
+      const projCone = new THREE.Mesh(
+        new THREE.ConeGeometry(TABLE_HALF * 1.15, 9.8, 32, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.032, side: THREE.DoubleSide, depthWrite: false })
+      );
+      projCone.position.set(0, 5.05, 0);
+      tableGroup.add(pLeft, pRight, crossbar, arm, pod, lensGlow, projCone);
+
+      // Procedural Brushed Aluminum Bump Map
+      (function applyBrushedMetal() {
+        const bc = document.createElement('canvas'); bc.width = 128; bc.height = 128;
+        const bctx = bc.getContext('2d');
+        for (let y = 0; y < 128; y++) {
+          const v = 110 + Math.round(Math.random() * 45);
+          bctx.fillStyle = `rgb(${v},${v},${v})`; bctx.fillRect(0, y, 128, 1);
+        }
+        const btex = new THREE.CanvasTexture(bc);
+        btex.wrapS = btex.wrapT = THREE.RepeatWrapping; btex.repeat.set(4, 4);
+        trimMat.bumpMap = btex; trimMat.bumpScale = 0.015;
+        archMat.bumpMap = btex; archMat.bumpScale = 0.012;
+      })();
+
+      // Counter-Sunk Hex Socket Screws along Anodized Bezel (24 bolts)
+      const boltGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.025, 6);
+      const boltMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.2, metalness: 0.95 });
+      const boltMesh = new THREE.InstancedMesh(boltGeo, boltMat, 24);
+      const bDummy = new THREE.Object3D();
+      let bi = 0;
+      const bEdge = TABLE_HALF + 0.30;
+      for (let k = 0; k < 6; k++) {
+        const tPos = -TABLE_HALF * 0.8 + (k / 5) * (TABLE_HALF * 1.6);
+        [[tPos, bEdge], [tPos, -bEdge], [bEdge, tPos], [-bEdge, tPos]].forEach(([bx, bz]) => {
+          bDummy.position.set(bx, 0.175, bz); bDummy.updateMatrix();
+          boltMesh.setMatrixAt(bi++, bDummy.matrix);
+        });
+      }
+      boltMesh.instanceMatrix.needsUpdate = true;
+      tableGroup.add(boltMesh);
+
+      // Frosted Acrylic Front Status LED Strip
+      const statusLedMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const statusStrip = new THREE.Mesh(new THREE.BoxGeometry(TABLE_HALF * 1.2, 0.04, 0.04), statusLedMat);
+      statusStrip.position.set(0, -0.05, outerW / 2 + 0.01);
+      tableGroup.add(statusStrip);
+
+      // Multi-Element Iridescent Projector Glass & Kinect IR Window
+      const glassLens = new THREE.Mesh(
+        new THREE.SphereGeometry(0.19, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, roughness: 0.04, metalness: 0.1, clearcoat: 1.0, clearcoatRoughness: 0.04, transparent: true, opacity: 0.78 })
+      );
+      glassLens.rotation.x = Math.PI; glassLens.position.set(0, 9.94, 0);
+      const irSensor = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 0.12), new THREE.MeshBasicMaterial({ color: 0xf43f5e }));
+      irSensor.position.set(0.32, 9.96, 0.22);
+      tableGroup.add(glassLens, irSensor);
+
+      // Volumetric Floating Dust Motes inside Overhead Projector Beam
+      const DUST_N = 180;
+      const dustPos = new Float32Array(DUST_N * 3);
+      for (let i = 0; i < DUST_N; i++) {
+        const hFrac = Math.random();
+        const rMax = 0.2 + hFrac * TABLE_HALF * 1.05;
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.sqrt(Math.random()) * rMax;
+        dustPos[i*3] = Math.cos(ang) * rad;
+        dustPos[i*3+1] = 9.8 - hFrac * 8.8;
+        dustPos[i*3+2] = Math.sin(ang) * rad;
+      }
+      const dustGeo = new THREE.BufferGeometry();
+      dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+      const dustMat = new THREE.PointsMaterial({ color: 0xe0f2fe, size: 0.045, transparent: true, opacity: 0.42, depthWrite: false });
+      const dustPoints = new THREE.Points(dustGeo, dustMat);
+      tableGroup.add(dustPoints);
+
+      // Indirect Bounce PointLight (simulates red/colored ball radiosity onto adjacent pins)
+      const bounceLight = new THREE.PointLight(0xef4444, 0.0, 3.8, 2.0);
+      scene.add(bounceLight);
+
+      // =========================================================================
+      // 5. 900 CHAMFERED PINS & X-RAY RODS
+      // =========================================================================
+      function createChamferedPinGeo(w, h) {
+        const geo = new THREE.BoxGeometry(w, h, w, 1, 2, 1);
+        const pos = geo.attributes.position, halfH = h / 2;
+        for (let i = 0; i < pos.count; i++) {
+          if (pos.getY(i) > halfH - 0.01) {
+            pos.setX(i, pos.getX(i) * 0.88); pos.setZ(i, pos.getZ(i) * 0.88);
+          }
+        }
+        geo.translate(0, halfH, 0); geo.computeVertexNormals();
+        return geo;
+      }
+      const pinGeo = createChamferedPinGeo(PIN_SIZE, PIN_BASE_H);
+      const pinMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff, roughness: 0.30, metalness: 0.04,
+        emissive: new THREE.Color(0x0ea5e9), emissiveIntensity: 0.04
+      });
+      pinMat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <dithering_fragment>',
+          `
+          // Polystyrene wrap-lighting Subsurface Scattering (SSS) approximation
+          float sssRim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewPosition))), 2.2);
+          gl_FragColor.rgb += vec3(0.18, 0.24, 0.30) * sssRim * 0.28;
+          #include <dithering_fragment>
+          `
+        );
+      };
+      const pinMesh = new THREE.InstancedMesh(pinGeo, pinMat, TOTAL_PINS);
+      pinMesh.castShadow = true; pinMesh.receiveShadow = true;
+      pinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      scene.add(pinMesh);
+
+      const rodGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.5, 6);
+      rodGeo.translate(0, -0.75, 0);
+      const rodMesh = new THREE.InstancedMesh(rodGeo, new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.9 }), TOTAL_PINS);
+      rodMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      rodMesh.visible = false;
+      scene.add(rodMesh);
+
+      const dummy = new THREE.Object3D();
+      const tempColor = new THREE.Color();
+      function gridToWorld(gx, gz) {
+        return [(gx - (GRID_N - 1) / 2) * PIN_PITCH, (gz - (GRID_N - 1) / 2) * PIN_PITCH];
+      }
+
+      // =========================================================================
+      // 6. CANNON.JS RIGID-BODY PHYSICS
+      // =========================================================================
+      const world = new CANNON.World();
+      world.gravity.set(0, -9.8, 0);
+      world.broadphase = new CANNON.SAPBroadphase(world);
+      world.defaultContactMaterial.friction = 0.35;
+      world.defaultContactMaterial.restitution = 0.42;
+
+      const hfMatrix = Array.from({ length: GRID_N }, () => new Array(GRID_N).fill(0));
+      const hfShape = new CANNON.Heightfield(hfMatrix, { elementSize: PIN_PITCH });
+      const hfBody = new CANNON.Body({ mass: 0 });
+      hfBody.addShape(hfShape);
+      hfBody.position.set(-TABLE_HALF + PIN_PITCH * 0.5, 0, TABLE_HALF - PIN_PITCH * 0.5);
+      hfBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+      world.addBody(hfBody);
+
+      const wallLimit = TABLE_HALF + 0.05;
+      [{ x:0, z:wallLimit, ry:Math.PI }, { x:0, z:-wallLimit, ry:0 }, { x:wallLimit, z:0, ry:-Math.PI/2 }, { x:-wallLimit, z:0, ry:Math.PI/2 }].forEach(w => {
+        const wb = new CANNON.Body({ mass: 0 });
+        wb.addShape(new CANNON.Plane()); wb.position.set(w.x, 0, w.z);
+        wb.quaternion.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), w.ry);
+        world.addBody(wb);
+      });
+
+      const rigidObjects = [];
+      function clearRigidObjects() {
+        while (rigidObjects.length) {
+          const o = rigidObjects.pop();
+          world.removeBody(o.body); scene.remove(o.mesh);
+        }
+      }
+      function spawnSphere(x, y, z, radius, colorHex, mass = 1.2) {
+        const body = new CANNON.Body({ mass, position: new CANNON.Vec3(x, y, z), shape: new CANNON.Sphere(radius), linearDamping: 0.12, angularDamping: 0.18 });
+        body.addEventListener('collide', (e) => {
+          const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
+          if (v > 1.8) playFoley('rubber', Math.min(1, v / 9), body.position.x / TABLE_HALF);
+        });
+        world.addBody(body);
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 24), new THREE.MeshPhysicalMaterial({ color: colorHex, roughness: 0.16, metalness: 0.08, clearcoat: 1.0, clearcoatRoughness: 0.05 }));
+        mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
+        rigidObjects.push({ body, mesh });
+      }
+      function spawnBox(x, y, z, sx, sy, sz, colorHex, mass = 1.4) {
+        const body = new CANNON.Body({ mass, position: new CANNON.Vec3(x, y, z), shape: new CANNON.Box(new CANNON.Vec3(sx/2, sy/2, sz/2)), linearDamping: 0.15, angularDamping: 0.2 });
+        body.addEventListener('collide', (e) => {
+          const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
+          if (v > 1.6) playFoley('wood', Math.min(1, v / 8), body.position.x / TABLE_HALF);
+        });
+        world.addBody(body);
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.45, metalness: 0.15 }));
+        mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
+        rigidObjects.push({ body, mesh });
+      }
+
+      function resetObjects() {
+        clearRigidObjects();
+        if (state.objectMode === 'single') spawnSphere(1.2, 2.8, 0.7, 0.48, 0xef4444, 1.1);
+        else if (state.objectMode === 'multi') {
+          spawnSphere(1.2, 2.8, 0.7, 0.46, 0xef4444, 1.1);
+          spawnSphere(-1.5, 3.2, -1.0, 0.38, 0xf59e0b, 0.9);
+          spawnSphere(0.1, 3.6, -1.6, 0.35, 0x10b981, 0.8);
+        } else if (state.objectMode === 'blocks') {
+          spawnBox(-0.8, 2.5, 0.5, 0.75, 0.75, 0.75, 0xd97706, 1.4);
+          spawnBox(0.9, 2.9, -0.6, 0.65, 0.65, 0.65, 0x38bdf8, 1.2);
+          spawnBox(0.0, 3.8, 0.2, 1.4, 0.22, 0.8, 0xf43f5e, 1.0);
+        } else if (state.objectMode === 'dominoes') {
+          for (let i = 0; i < 5; i++) spawnBox(-1.6 + i * 0.8, 2.0, 0, 0.2, 1.2, 0.65, 0xe2e8f0, 1.1);
+        } else if (state.objectMode === 'beads') {
+          const cols = [0x38bdf8, 0xf43f5e, 0xfbbf24, 0x34d399];
+          for (let i = 0; i < 60; i++) {
+            spawnSphere((Math.random() - 0.5) * 4.5, 2.5 + (i % 6) * 0.45, (Math.random() - 0.5) * 4.5, 0.15, cols[i % 4], 0.35);
+          }
+        } else if (state.objectMode === 'heavy') {
+          spawnBox(0, 3.2, 0, 1.3, 0.9, 1.3, 0x475569, 6.5);
+        }
+        clothMesh.visible = (state.objectMode === 'cloth');
+        if (clothMesh.visible) resetXPBDCloth();
+      }
+
+      // XPBD Deformable Cloth / Flexible Book Page (20x20 mesh)
+      const CN = 20, CTOT = CN * CN;
+      const clothPos = new Float32Array(CTOT * 3);
+      const clothPrev = new Float32Array(CTOT * 3);
+      const clothGeo = new THREE.PlaneGeometry(5.6, 5.6, CN - 1, CN - 1);
+      clothGeo.rotateX(-Math.PI / 2);
+      const clothMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65, metalness: 0.02, side: THREE.DoubleSide });
+      const clothMesh = new THREE.Mesh(clothGeo, clothMat);
+      clothMesh.castShadow = true; clothMesh.receiveShadow = true; clothMesh.visible = false;
+      scene.add(clothMesh);
+
+      function resetXPBDCloth() {
+        const p = clothGeo.attributes.position.array;
+        for (let i = 0; i < CTOT; i++) {
+          const ix = i % CN, iz = Math.floor(i / CN);
+          const x = (ix / (CN - 1) - 0.5) * 5.6;
+          const z = (iz / (CN - 1) - 0.5) * 5.6;
+          p[i*3] = clothPos[i*3] = clothPrev[i*3] = x;
+          p[i*3+1] = clothPos[i*3+1] = clothPrev[i*3+1] = 3.1;
+          p[i*3+2] = clothPos[i*3+2] = clothPrev[i*3+2] = z;
+        }
+        clothGeo.attributes.position.needsUpdate = true;
+        clothGeo.computeVertexNormals();
+      }
+
+      function stepXPBDCloth(dt) {
+        if (!clothMesh.visible || dt <= 0) return;
+        const rest = 5.6 / (CN - 1);
+        for (let i = 0; i < CTOT; i++) {
+          const vx = (clothPos[i*3] - clothPrev[i*3]) * 0.985;
+          const vy = (clothPos[i*3+1] - clothPrev[i*3+1]) * 0.985 - 9.8 * dt * dt;
+          const vz = (clothPos[i*3+2] - clothPrev[i*3+2]) * 0.985;
+          clothPrev[i*3] = clothPos[i*3]; clothPrev[i*3+1] = clothPos[i*3+1]; clothPrev[i*3+2] = clothPos[i*3+2];
+          clothPos[i*3] += vx; clothPos[i*3+1] += vy; clothPos[i*3+2] += vz;
+        }
+        for (let iter = 0; iter < 4; iter++) {
+          for (let iz = 0; iz < CN; iz++) for (let ix = 0; ix < CN; ix++) {
+            const i = iz * CN + ix;
+            [[1,0],[0,1]].forEach(([dx, dz]) => {
+              const nx = ix + dx, nz = iz + dz;
+              if (nx < CN && nz < CN) {
+                const j = nz * CN + nx;
+                const ddx = clothPos[j*3] - clothPos[i*3], ddy = clothPos[j*3+1] - clothPos[i*3+1], ddz = clothPos[j*3+2] - clothPos[i*3+2];
+                const d = Math.hypot(ddx, ddy, ddz) || 1e-5;
+                const corr = (d - rest) / d * 0.48;
+                clothPos[i*3] += ddx * corr; clothPos[i*3+1] += ddy * corr; clothPos[i*3+2] += ddz * corr;
+                clothPos[j*3] -= ddx * corr; clothPos[j*3+1] -= ddy * corr; clothPos[j*3+2] -= ddz * corr;
+              }
+            });
+            // Pin-bed collision
+            const gx = Math.max(0, Math.min(GRID_N - 1, Math.round(clothPos[i*3] / PIN_PITCH + (GRID_N - 1) / 2)));
+            const gz = Math.max(0, Math.min(GRID_N - 1, Math.round(clothPos[i*3+2] / PIN_PITCH + (GRID_N - 1) / 2)));
+            const pinTop = currentH[gz * GRID_N + gx] * MAX_STROKE + 0.04;
+            if (clothPos[i*3+1] < pinTop) clothPos[i*3+1] = pinTop;
+          }
+        }
+        clothGeo.attributes.position.array.set(clothPos);
+        clothGeo.attributes.position.needsUpdate = true;
+        clothGeo.computeVertexNormals();
+      }
+      resetObjects();
+
+      // =========================================================================
+      // 6B. 3D HANGING CUBES MATRIX (12x12 = 144 CUBICLES ON MOTORIZED THREADS)
+      // =========================================================================
+      const HANG_N = 12;
+      const HANG_TOT = HANG_N * HANG_N; // 144 suspended cubes
+      const HANG_PITCH = 0.62;
+      const ANCHOR_Y = 9.4;
+
+      const hangGroup = new THREE.Group();
+      hangGroup.visible = false;
+      scene.add(hangGroup);
+
+      // Overhead Winch Grid Frame
+      const winchFrame = new THREE.Mesh(
+        new THREE.BoxGeometry(HANG_N * HANG_PITCH + 0.6, 0.14, HANG_N * HANG_PITCH + 0.6),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.85, wireframe: true })
+      );
+      winchFrame.position.y = ANCHOR_Y;
+      hangGroup.add(winchFrame);
+
+      // 144 Chamfered Hanging Cubes
+      const hangCubeGeo = new THREE.BoxGeometry(0.32, 0.32, 0.32);
+      const hangCubeMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff, roughness: 0.22, metalness: 0.08, clearcoat: 1.0, clearcoatRoughness: 0.06,
+        emissive: new THREE.Color(0x0ea5e9), emissiveIntensity: 0.08
+      });
+      const hangCubeMesh = new THREE.InstancedMesh(hangCubeGeo, hangCubeMat, HANG_TOT);
+      hangCubeMesh.castShadow = true; hangCubeMesh.receiveShadow = true;
+      hangCubeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      hangGroup.add(hangCubeMesh);
+
+      // 144 Taut Threads (LineSegments from overhead winch anchor to each swaying cube)
+      const threadPositions = new Float32Array(HANG_TOT * 2 * 3);
+      const threadGeo = new THREE.BufferGeometry();
+      threadGeo.setAttribute('position', new THREE.BufferAttribute(threadPositions, 3));
+      const threadMat = new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.45 });
+      const threadLines = new THREE.LineSegments(threadGeo, threadMat);
+      hangGroup.add(threadLines);
+
+      // Virtual 3D Hand Manipulator Field (visible when interacting in 3D Hanging mode)
+      const handFieldGroup = new THREE.Group();
+      const handPalmOrb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.45, 24, 18),
+        new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35, roughness: 0.1, emissive: 0x0284c7, emissiveIntensity: 0.5 })
+      );
+      const handRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.65, 0.025, 12, 32),
+        new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.7 })
+      );
+      handRing.rotation.x = Math.PI / 2;
+      handFieldGroup.add(handPalmOrb, handRing);
+      hangGroup.add(handFieldGroup);
+
+      // Pendulum + Motorized Winch State per Cube
+      const hangCubes = [];
+      for (let gz = 0; gz < HANG_N; gz++) {
+        for (let gx = 0; gx < HANG_N; gx++) {
+          const ax = (gx - (HANG_N - 1) / 2) * HANG_PITCH;
+          const az = (gz - (HANG_N - 1) / 2) * HANG_PITCH;
+          const restLen = 5.4 + ((gx + gz) % 2) * 0.25;
+          hangCubes.push({
+            gx, gz, ax, ay: ANCHOR_Y, az,
+            x: ax, y: ANCHOR_Y - restLen, z: az,
+            vx: 0, vy: 0, vz: 0,
+            targetLen: restLen, curLen: restLen,
+            grabbed: false
+          });
+        }
+      }
+
+      const hangDummy = new THREE.Object3D();
+      const hangColor = new THREE.Color();
+
+      function stepHangingCubes(t, dt) {
+        if ((state.arch !== 'hanging' && state.arch !== 'hybrid') || dt <= 0) return;
+
+        // Determine 3D Hand Target (Webcam MediaPipe, Mouse Cursor, or Auto-Demo)
+        let hx = state.handX, hy = state.hangHandY, hz = state.handZ;
+        let isPinching = state.hangGrabbing;
+
+        if (state.webcamActive && state.webcamLandmarksList.length > 0) {
+          const lm = state.webcamLandmarksList[0];
+          hx = ((1 - lm[9].x) - 0.5) * HANG_N * HANG_PITCH;
+          hz = (lm[9].y - 0.5) * HANG_N * HANG_PITCH;
+          hy = Math.max(1.0, Math.min(6.8, 3.6 - lm[9].z * 8.0));
+          const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+          if (state.pinchGrab && pinchDist < 0.055) isPinching = true;
+        } else if (state.autoDemo && !state.handActive) {
+          hx = Math.sin(t * 0.85) * 2.4;
+          hz = Math.cos(t * 0.65) * 2.2;
+          hy = 3.3 + Math.sin(t * 1.2) * 0.9;
+        }
+
+        handFieldGroup.position.set(hx, hy, hz);
+        handPalmOrb.material.color.setHex(isPinching ? 0xf43f5e : 0x38bdf8);
+        handRing.scale.setScalar(isPinching ? 0.72 : 1.0 + Math.sin(t * 4) * 0.06);
+
+        // Update Target Winch Lengths based on Formation Preset
+        for (let i = 0; i < HANG_TOT; i++) {
+          const c = hangCubes[i];
+          if (state.hangPreset === 'curtain') {
+            c.targetLen = 5.8;
+          } else if (state.hangPreset === 'sphere') {
+            const r = Math.hypot(c.ax, c.az);
+            c.targetLen = r < 2.8 ? 5.8 - Math.sqrt(Math.max(0, 2.8 * 2.8 - r * r)) * 0.85 : 3.2;
+          } else if (state.hangPreset === 'helix') {
+            c.targetLen = 5.4 + Math.sin(c.ax * 0.9 + c.az * 0.9 - t * 2.0) * 1.6;
+          } else {
+            c.targetLen = 5.6 + Math.sin(Math.hypot(c.ax, c.az) * 1.4 - t * 2.8) * 1.3;
+          }
+          c.curLen += (c.targetLen - c.curLen) * Math.min(1, dt * 4.5);
+        }
+
+        // Pendulum Physics + 3D Hand Interaction + Neighbor Collisions
+        const gravity = state.hangZeroG ? 0.0 : -9.8;
+        const windF = state.hangWind ? (6.5 + Math.sin(t * 2.3) * 3.5) : 0.0;
+        for (let i = 0; i < HANG_TOT; i++) {
+          const c = hangCubes[i];
+          const dxH = c.x - hx, dyH = c.y - hy, dzH = c.z - hz;
+          const distH = Math.hypot(dxH, dyH, dzH);
+
+          if (isPinching && distH < 1.35) {
+            // Hold & manipulate cube directly in 3D!
+            c.grabbed = true;
+            c.vx = (hx + (c.ax - hx) * 0.25 - c.x) * 12;
+            c.vy = (hy + (c.ay - c.curLen - hy) * 0.25 - c.y) * 12;
+            c.vz = (hz + (c.az - hz) * 0.25 - c.z) * 12;
+          } else {
+            c.grabbed = false;
+            c.vy += gravity * dt; c.vx += windF * dt;
+            // Repel / swat when hand brushes past cubes
+            if (distH < 1.25 && distH > 0.001) {
+              const push = (1 - distH / 1.25) * 26.0 * dt;
+              c.vx += (dxH / distH) * push;
+              c.vy += (dyH / distH) * push * 0.5;
+              c.vz += (dzH / distH) * push;
+            }
+          }
+
+          c.x += c.vx * dt;
+          c.y += c.vy * dt;
+          c.z += c.vz * dt;
+
+          // Taut Pendulum Thread Constraint (length <= c.curLen)
+          const tx = c.x - c.ax, ty = c.y - c.ay, tz = c.z - c.az;
+          const len = Math.hypot(tx, ty, tz) || 1e-5;
+          if (len > c.curLen || !c.grabbed) {
+            const targetL = c.grabbed ? Math.min(len, c.curLen + 0.8) : c.curLen;
+            const nx = tx / len, ny = ty / len, nz = tz / len;
+            const newX = c.ax + nx * targetL;
+            const newY = c.ay + ny * targetL;
+            const newZ = c.az + nz * targetL;
+            // Project velocity tangent to thread
+            const vDot = c.vx * nx + c.vy * ny + c.vz * nz;
+            if (vDot > 0 || !c.grabbed) {
+              c.vx -= vDot * nx;
+              c.vy -= vDot * ny;
+              c.vz -= vDot * nz;
+            }
+            c.x = newX; c.y = newY; c.z = newZ;
+          }
+
+          // Damping
+          c.vx *= Math.pow(0.96, dt * 60);
+          c.vy *= Math.pow(0.96, dt * 60);
+          c.vz *= Math.pow(0.96, dt * 60);
+        }
+
+        // Cube-to-Cube Collisions
+        for (let i = 0; i < HANG_TOT; i++) {
+          const a = hangCubes[i];
+          for (let j = i + 1; j < HANG_TOT; j++) {
+            const b = hangCubes[j];
+            const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+            const d2 = dx*dx + dy*dy + dz*dz;
+            if (d2 < 0.36 * 0.36 && d2 > 1e-6) {
+              const dist = Math.sqrt(d2);
+              const nx = dx / dist, ny = dy / dist, nz = dz / dist;
+              const overlap = (0.36 - dist) * 0.5;
+              a.x -= nx * overlap; a.y -= ny * overlap; a.z -= nz * overlap;
+              b.x += nx * overlap; b.y += ny * overlap; b.z += nz * overlap;
+              const relV = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny + (a.vz - b.vz) * nz;
+              if (relV > 0) {
+                a.vx -= relV * nx * 0.7; a.vy -= relV * ny * 0.7; a.vz -= relV * nz * 0.7;
+                b.vx += relV * nx * 0.7; b.vy += relV * ny * 0.7; b.vz += relV * nz * 0.7;
+              }
+            }
+          }
+        }
+
+        // Update InstancedMesh & Thread LineSegments
+        for (let i = 0; i < HANG_TOT; i++) {
+          const c = hangCubes[i];
+          hangDummy.position.set(c.x, c.y, c.z);
+          hangDummy.rotation.set(c.vz * 0.08, 0, -c.vx * 0.08);
+          hangDummy.updateMatrix();
+          hangCubeMesh.setMatrixAt(i, hangDummy.matrix);
+
+          if (c.grabbed) hangColor.setHex(0xf43f5e);
+          else {
+            const spd = Math.min(1, Math.hypot(c.vx, c.vy, c.vz) / 5);
+            hangColor.setHSL(0.55 - spd * 0.45, 0.75, 0.58 + spd * 0.2);
+          }
+          hangCubeMesh.setColorAt(i, hangColor);
+
+          threadPositions[i*6] = c.ax; threadPositions[i*6+1] = c.ay; threadPositions[i*6+2] = c.az;
+          threadPositions[i*6+3] = c.x; threadPositions[i*6+4] = c.y + 0.16; threadPositions[i*6+5] = c.z;
+        }
+        hangCubeMesh.instanceMatrix.needsUpdate = true;
+        if (hangCubeMesh.instanceColor) hangCubeMesh.instanceColor.needsUpdate = true;
+        threadGeo.attributes.position.needsUpdate = true;
+      }
+
+      // =========================================================================
+      // 7. CAMERA ORBIT & RAYCASTING
+      // =========================================================================
+      const camCtrl = { theta: 0.62, phi: 0.88, radius: 13.8, targetTheta: 0.62, targetPhi: 0.88, targetRadius: 13.8, targetY: 0.8, isOrbiting: false, lastX: 0, lastY: 0 };
+      function updateCameraTransform() {
+        camCtrl.theta += (camCtrl.targetTheta - camCtrl.theta) * 0.12;
+        camCtrl.phi += (camCtrl.targetPhi - camCtrl.phi) * 0.12;
+        camCtrl.radius += (camCtrl.targetRadius - camCtrl.radius) * 0.12;
+        const sinPhi = Math.sin(camCtrl.phi);
+        camera.position.x = camCtrl.radius * sinPhi * Math.sin(camCtrl.theta);
+        camera.position.y = camCtrl.targetY + camCtrl.radius * Math.cos(camCtrl.phi);
+        camera.position.z = camCtrl.radius * sinPhi * Math.cos(camCtrl.theta);
+        camera.lookAt(0, camCtrl.targetY, 0);
+      }
+      function setCameraPreset(p) {
+        if (p === 'hero') { camCtrl.targetTheta = 0.62; camCtrl.targetPhi = 0.88; camCtrl.targetRadius = 13.8; }
+        else if (p === 'low') { camCtrl.targetTheta = 0.35; camCtrl.targetPhi = 1.24; camCtrl.targetRadius = 12.2; }
+        else if (p === 'top') { camCtrl.targetTheta = 0.0; camCtrl.targetPhi = 0.16; camCtrl.targetRadius = 14.5; }
+        else if (p === 'side') { camCtrl.targetTheta = 1.57; camCtrl.targetPhi = 1.12; camCtrl.targetRadius = 13.0; }
+      }
+
+      const raycaster = new THREE.Raycaster(), pointerNDC = new THREE.Vector2();
+      const tablePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.4), hitPoint = new THREE.Vector3();
+      function raycastTable(cx, cy) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNDC.x = ((cx - rect.left) / rect.width) * 2 - 1;
+        pointerNDC.y = -((cy - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointerNDC, camera);
+        if (raycaster.ray.intersectPlane(tablePlane, hitPoint)) {
+          if (Math.abs(hitPoint.x) <= TABLE_HALF + 0.5 && Math.abs(hitPoint.z) <= TABLE_HALF + 0.5) {
+            return { x: hitPoint.x, z: hitPoint.z, inside: true };
+          }
+        }
+        return { x: 0, z: 0, inside: false };
+      }
+
+      const vp = document.getElementById('viewport');
+      vp.addEventListener('pointerdown', (e) => {
+        if (state.audioEnabled && audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        const hit = raycastTable(e.clientX, e.clientY);
+        if (state.arch === 'hanging' && hit.inside) {
+          state.hangGrabbing = true;
+          vp.classList.add('interacting');
+          return;
+        }
+        if (hit.inside && (state.mode === 'sculpt' || state.mode === 'affordances' || state.mode === 'probe')) {
+          if (state.mode === 'sculpt') pushUndo();
+          state.isPointerDownOnTable = true;
+          vp.classList.add('interacting');
+          if (state.mode === 'probe') { state.probeActive = true; state.probeX = hit.x; state.probeZ = hit.z; }
+          else applyTableClick(hit.x, hit.z);
+          return;
+        }
+        camCtrl.isOrbiting = true; camCtrl.lastX = e.clientX; camCtrl.lastY = e.clientY;
+        vp.classList.add('orbiting');
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        const hit = raycastTable(e.clientX, e.clientY);
+        if (hit.inside) {
+          state.prevHandX = state.handX; state.prevHandZ = state.handZ;
+          state.handX = hit.x; state.handZ = hit.z;
+          state.handVelX = (state.handX - state.prevHandX) * 60;
+          state.handVelZ = (state.handZ - state.prevHandZ) * 60;
+          state.handActive = true;
+          if (bc && state.mode === 'telepresence') bc.postMessage({ type: 'hand', x: hit.x, z: hit.z });
+          if (state.mode === 'telepresence' && state.autoDemo && e.buttons > 0) setAutoDemo(false);
+          if (state.isPointerDownOnTable) {
+            if (state.mode === 'probe') { state.probeX = hit.x; state.probeZ = hit.z; }
+            else applyTableClick(hit.x, hit.z);
+          }
+        } else { state.handActive = false; }
+
+        if (camCtrl.isOrbiting) {
+          camCtrl.targetTheta -= (e.clientX - camCtrl.lastX) * 0.0065;
+          camCtrl.targetPhi = Math.max(0.14, Math.min(1.42, camCtrl.targetPhi - (e.clientY - camCtrl.lastY) * 0.0065));
+          camCtrl.lastX = e.clientX; camCtrl.lastY = e.clientY;
+        }
+      });
+
+      window.addEventListener('pointerup', () => {
+        camCtrl.isOrbiting = false; state.isPointerDownOnTable = false; state.probeActive = false; state.hangGrabbing = false;
+        vp.classList.remove('orbiting', 'interacting');
+      });
+      vp.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        camCtrl.targetRadius = Math.max(7.5, Math.min(23, camCtrl.targetRadius + e.deltaY * 0.01));
+      }, { passive: false });
+
+      function applySculptAt(gxCenter, gzCenter) {
+        const r = state.sculptRadius;
+        for (let gz = 0; gz < GRID_N; gz++) {
+          for (let gx = 0; gx < GRID_N; gx++) {
+            const dist = Math.hypot(gx - gxCenter, gz - gzCenter);
+            if (dist < r) {
+              const idx = gz * GRID_N + gx;
+              const falloff = 0.5 * (1 + Math.cos((Math.PI * dist) / r));
+              if (state.sculptBrush === 'raise') sculptBuffer[idx] = Math.min(1, sculptBuffer[idx] + 0.14 * falloff);
+              else if (state.sculptBrush === 'lower') sculptBuffer[idx] = Math.max(0, sculptBuffer[idx] - 0.14 * falloff);
+              else if (state.sculptBrush === 'smooth') {
+                let sum = 0, cnt = 0;
+                for (let oz = -1; oz <= 1; oz++) for (let ox = -1; ox <= 1; ox++) {
+                  const nx = gx + ox, nz = gz + oz;
+                  if (nx >= 0 && nx < GRID_N && nz >= 0 && nz < GRID_N) { sum += sculptBuffer[nz * GRID_N + nx]; cnt++; }
+                }
+                sculptBuffer[idx] += (sum / cnt - sculptBuffer[idx]) * 0.45 * falloff;
+              }
+            }
+          }
+        }
+      }
+
+      function applyTableClick(wx, wz) {
+        const gxCenter = wx / PIN_PITCH + (GRID_N - 1) / 2;
+        const gzCenter = wz / PIN_PITCH + (GRID_N - 1) / 2;
+        if (state.mode === 'sculpt') {
+          state.labApp = null;
+          applySculptAt(gxCenter, gzCenter);
+          if (state.sculptSym >= 1) applySculptAt(GRID_N - 1 - gxCenter, gzCenter);
+          if (state.sculptSym === 2) {
+            applySculptAt(gxCenter, GRID_N - 1 - gzCenter);
+            applySculptAt(GRID_N - 1 - gxCenter, GRID_N - 1 - gzCenter);
+          }
+        } else if (state.mode === 'affordances') {
+          if (gxCenter >= 3 && gxCenter <= 9) {
+            state.uiSliderA = Math.max(0, Math.min(1, 1 - (gzCenter - 3) / 24));
+            document.getElementById('slider-ui-a').value = Math.round(state.uiSliderA * 100);
+            document.getElementById('val-ui-a').textContent = Math.round(state.uiSliderA * 100) + '%';
+          } else if (gxCenter >= 12 && gxCenter <= 18) {
+            state.uiSliderB = Math.max(0, Math.min(1, 1 - (gzCenter - 3) / 24));
+            document.getElementById('slider-ui-b').value = Math.round(state.uiSliderB * 100);
+            document.getElementById('val-ui-b').textContent = Math.round(state.uiSliderB * 100) + '%';
+          } else if (gxCenter >= 21) { state.uiPulseTime = state.time; }
+        }
+      }
+
+      // =========================================================================
+      // 8. PRECISION DUAL-HAND MEDIAPIPE + 1€ FILTER + STL/OBJ/PNG IO
+      // =========================================================================
+      const webcamVideo = document.getElementById('webcam-video');
+      let mpHands = null, webcamStream = null;
+      const smoothedHands = [];
+
+      function oneEuroSmooth(handIdx, raw) {
+        if (!smoothedHands[handIdx] || smoothedHands[handIdx].length !== raw.length) {
+          smoothedHands[handIdx] = raw.map(p => ({ x: p.x, y: p.y, z: p.z }));
+          return smoothedHands[handIdx];
+        }
+        const prev = smoothedHands[handIdx];
+        for (let i = 0; i < raw.length; i++) {
+          const dx = raw[i].x - prev[i].x, dy = raw[i].y - prev[i].y, dz = raw[i].z - prev[i].z;
+          const speed = Math.hypot(dx, dy);
+          const alpha = Math.min(0.9, Math.max(0.18, (state.oneEuroMinCutoff * 0.2) + speed * 14));
+          prev[i].x += dx * alpha; prev[i].y += dy * alpha; prev[i].z += dz * alpha;
+        }
+        return prev;
+      }
+
+      async function toggleWebcam() {
+        if (state.webcamActive) {
+          state.webcamActive = false; state.webcamLandmarksList = []; smoothedHands.length = 0;
+          if (webcamStream) webcamStream.getTracks().forEach(t => t.stop());
+          webcamVideo.classList.add('hidden');
+          document.getElementById('webcam-btn-text').textContent = 'Enable Webcam Hand Tracking';
+          document.getElementById('remote-source-label').textContent = 'Simulated Depth Frustum';
+          return;
+        }
+        try {
+          webcamStream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } } });
+          webcamVideo.srcObject = webcamStream;
+          state.webcamActive = true; setAutoDemo(false);
+          webcamVideo.classList.remove('hidden');
+          document.getElementById('webcam-btn-text').textContent = 'Disable Webcam Tracking';
+          document.getElementById('remote-source-label').textContent = 'HD Dual-Hand MediaPipe (1€)';
+
+          if (window.Hands && !mpHands) {
+            mpHands = new window.Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/${f}` });
+            mpHands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.75, minTrackingConfidence: 0.75 });
+            mpHands.onResults((res) => {
+              state.webcamLandmarksList = (res.multiHandLandmarks || []).map((lm, i) => oneEuroSmooth(i, lm));
+            });
+          }
+          async function pump() {
+            if (!state.webcamActive) return;
+            if (mpHands && webcamVideo.readyState >= 2) { try { await mpHands.send({ image: webcamVideo }); } catch (_) {} }
+            requestAnimationFrame(pump);
+          }
+          pump();
+        } catch (_) {
+          showToast('Webcam unavailable or permission denied — using cursor/auto-demo.');
+        }
+      }
+
+      function handleImportedFile(file) {
+        if (!file) return;
+        const name = file.name.toLowerCase();
+        pushUndo();
+        if (name.endsWith('.stl')) {
+          const r = new FileReader();
+          r.onload = (ev) => { voxelizeSTL(ev.target.result); setMode('sculpt'); showToast(`Voxelized ${file.name}`); };
+          r.readAsArrayBuffer(file);
+        } else if (name.endsWith('.obj')) {
+          const r = new FileReader();
+          r.onload = (ev) => { voxelizeOBJ(ev.target.result); setMode('sculpt'); showToast(`Voxelized ${file.name}`); };
+          r.readAsText(file);
+        } else {
+          const img = new Image(), url = URL.createObjectURL(file);
+          img.onload = () => {
+            const c = document.createElement('canvas'); c.width = GRID_N; c.height = GRID_N;
+            const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, GRID_N, GRID_N);
+            const data = ctx.getImageData(0, 0, GRID_N, GRID_N).data;
+            for (let i = 0; i < TOTAL_PINS; i++) sculptBuffer[i] = (0.299 * data[i*4] + 0.587 * data[i*4+1] + 0.114 * data[i*4+2]) / 255;
+            URL.revokeObjectURL(url); setMode('sculpt'); showToast(`Loaded heightmap ${file.name}`);
+          };
+          img.src = url;
+        }
+      }
+
+      function voxelizeOBJ(text) {
+        sculptBuffer.fill(0);
+        const pts = [];
+        let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;
+        text.split('\n').forEach(line => {
+          if (line.startsWith('v ')) {
+            const p = line.trim().split(/\s+/);
+            const x = parseFloat(p[1]), y = parseFloat(p[2]), z = parseFloat(p[3]);
+            if (!isNaN(x)) {
+              pts.push([x,y,z]);
+              if (x<minX) minX=x; if (x>maxX) maxX=x;
+              if (y<minY) minY=y; if (y>maxY) maxY=y;
+              if (z<minZ) minZ=z; if (z>maxZ) maxZ=z;
+            }
+          }
+        });
+        const sx=Math.max(1e-5,maxX-minX), sy=Math.max(1e-5,maxY-minY), sz=Math.max(1e-5,maxZ-minZ);
+        pts.forEach(([x,y,z]) => {
+          const gx = Math.min(GRID_N-1, Math.max(0, Math.floor(((x-minX)/sx)*(GRID_N-1))));
+          const gz = Math.min(GRID_N-1, Math.max(0, Math.floor(((z-minZ)/sz)*(GRID_N-1))));
+          const h = (y-minY)/sy;
+          const idx = gz*GRID_N+gx;
+          if (h > sculptBuffer[idx]) sculptBuffer[idx] = h;
+        });
+      }
+
+      function voxelizeSTL(buffer) {
+        const dv = new DataView(buffer);
+        sculptBuffer.fill(0);
+        const triCount = dv.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+        if (triCount <= 0 || 84 + triCount * 50 > dv.byteLength) return;
+        let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;
+        for (let t = 0; t < triCount; t++) {
+          const base = 84 + t * 50;
+          for (let v = 0; v < 3; v++) {
+            const o = base + 12 + v * 12;
+            const x = dv.getFloat32(o, true), y = dv.getFloat32(o+4, true), z = dv.getFloat32(o+8, true);
+            if (x<minX) minX=x; if (x>maxX) maxX=x;
+            if (y<minY) minY=y; if (y>maxY) maxY=y;
+            if (z<minZ) minZ=z; if (z>maxZ) maxZ=z;
+          }
+        }
+        const sx=Math.max(1e-5,maxX-minX), sy=Math.max(1e-5,maxY-minY), sz=Math.max(1e-5,maxZ-minZ);
+        for (let t = 0; t < triCount; t++) {
+          const base = 84 + t * 50;
+          for (let v = 0; v < 3; v++) {
+            const o = base + 12 + v * 12;
+            const x = dv.getFloat32(o, true), y = dv.getFloat32(o+4, true), z = dv.getFloat32(o+8, true);
+            const gx = Math.min(GRID_N-1, Math.max(0, Math.floor(((x-minX)/sx)*(GRID_N-1))));
+            const gz = Math.min(GRID_N-1, Math.max(0, Math.floor(((y-minY)/sy)*(GRID_N-1))));
+            const h = (z-minZ)/sz;
+            if (h > sculptBuffer[gz*GRID_N+gx]) sculptBuffer[gz*GRID_N+gx] = h;
+          }
+        }
+      }
+
+      // Export STL & PNG
+      function downloadBlob(blob, filename) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }
+
+      function exportSTL() {
+        let stl = 'solid inform_snapshot\n';
+        for (let gz = 0; gz < GRID_N; gz++) {
+          for (let gx = 0; gx < GRID_N; gx++) {
+            const h = currentH[gz * GRID_N + gx] * 10.2 + 0.5;
+            const x0 = gx * 1.0, x1 = x0 + 0.85, z0 = gz * 1.0, z1 = z0 + 0.85;
+            stl += `facet normal 0 1 0\nouter loop\nvertex ${x0} ${h} ${z0}\nvertex ${x1} ${h} ${z0}\nvertex ${x1} ${h} ${z1}\nendloop\nendfacet\n`;
+            stl += `facet normal 0 1 0\nouter loop\nvertex ${x0} ${h} ${z0}\nvertex ${x1} ${h} ${z1}\nvertex ${x0} ${h} ${z1}\nendloop\nendfacet\n`;
+          }
+        }
+        stl += 'endsolid inform_snapshot\n';
+        downloadBlob(new Blob([stl], { type: 'text/plain' }), 'inform_pin_array.stl');
+        showToast('Exported inform_pin_array.stl');
+      }
+
+      function exportDepthPNG() {
+        const c = document.createElement('canvas'); c.width = 300; c.height = 300;
+        const ctx = c.getContext('2d');
+        for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+          const v = Math.round(currentH[gz * GRID_N + gx] * 255);
+          ctx.fillStyle = `rgb(${v},${v},${v})`; ctx.fillRect(gx * 10, gz * 10, 10, 10);
+        }
+        c.toBlob(b => downloadBlob(b, 'inform_heightmap.png'));
+        showToast('Exported inform_heightmap.png');
+      }
+
+      // =========================================================================
+      // 9. LAB APPS (FORMULA, CONWAY 3D, BRAILLE, FFT, PINBALL, MAZE)
+      // =========================================================================
+      let golGrid = new Uint8Array(TOTAL_PINS).map(() => Math.random() > 0.72 ? 1 : 0);
+      let golTimer = 0;
+      let formulaFn = (x, y, t) => 0.5 + 0.4 * Math.sin(x * 1.2 + t * 2) * Math.cos(y * 1.2);
+      const BRAILLE_MAP = {
+        'A':[1,0,0,0,0,0], 'B':[1,1,0,0,0,0], 'C':[1,0,0,1,0,0], 'D':[1,0,0,1,1,0], 'E':[1,0,0,0,1,0],
+        'F':[1,1,0,1,0,0], 'G':[1,1,0,1,1,0], 'H':[1,1,0,0,1,0], 'I':[0,1,0,1,0,0], 'J':[0,1,0,1,1,0],
+        'K':[1,0,1,0,0,0], 'L':[1,1,1,0,0,0], 'M':[1,0,1,1,0,0], 'N':[1,0,1,1,1,0], 'O':[1,0,1,0,1,0],
+        'P':[1,1,1,1,0,0], 'Q':[1,1,1,1,1,0], 'R':[1,1,1,0,1,0], 'S':[0,1,1,1,0,0], 'T':[0,1,1,1,1,0],
+        'U':[1,0,1,0,0,1], 'V':[1,1,1,0,0,1], 'W':[0,1,0,1,1,1], 'X':[1,0,1,1,0,1], 'Y':[1,0,1,1,1,1], 'Z':[1,0,1,0,1,1]
+      };
+
+      function stepLabApp(t, dt) {
+        if (state.labApp === 'formula') {
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            const [wx, wz] = gridToWorld(gx, gz);
+            let v = 0;
+            try { v = formulaFn(wx, wz, t); } catch (_) { v = 0; }
+            targetH[gz * GRID_N + gx] = Math.max(0, Math.min(1, isFinite(v) ? v : 0));
+          }
+        } else if (state.labApp === 'gol') {
+          golTimer += dt;
+          if (golTimer > 0.22) {
+            golTimer = 0;
+            const next = new Uint8Array(TOTAL_PINS);
+            for (let z = 0; z < GRID_N; z++) for (let x = 0; x < GRID_N; x++) {
+              let n = 0;
+              for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+                if (dx === 0 && dz === 0) continue;
+                const nx = (x + dx + GRID_N) % GRID_N, nz = (z + dz + GRID_N) % GRID_N;
+                n += golGrid[nz * GRID_N + nx];
+              }
+              const alive = golGrid[z * GRID_N + x];
+              next[z * GRID_N + x] = (alive && (n === 2 || n === 3)) || (!alive && n === 3) ? 1 : 0;
+            }
+            golGrid = next;
+          }
+          for (let i = 0; i < TOTAL_PINS; i++) targetH[i] = golGrid[i] ? 0.72 : 0.04;
+        } else if (state.labApp === 'braille') {
+          targetH.fill(0.05);
+          const txt = (document.getElementById('input-braille').value || 'MIT').toUpperCase();
+          for (let ci = 0; ci < Math.min(5, txt.length); ci++) {
+            const dots = BRAILLE_MAP[txt[ci]] || [0,0,0,0,0,0];
+            const ox = 2 + ci * 5, oz = 10;
+            for (let d = 0; d < 6; d++) {
+              if (dots[d]) {
+                const dx = Math.floor(d / 3) * 2, dz = (d % 3) * 3;
+                for (let py = 0; py < 2; py++) for (let px = 0; px < 2; px++) {
+                  const gx = ox + dx + px, gz = oz + dz + py;
+                  if (gx < GRID_N && gz < GRID_N) targetH[gz * GRID_N + gx] = 0.85;
+                }
+              }
+            }
+          }
+        } else if (state.labApp === 'fft') {
+          if (micAnalyser) micAnalyser.getByteFrequencyData(micData);
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            const bin = Math.floor((gx / GRID_N) * 24);
+            const amp = micAnalyser ? (micData[bin] / 255) : (0.5 + 0.45 * Math.sin(t * 5 + gx * 0.4) * Math.cos(gz * 0.3 - t * 3));
+            targetH[gz * GRID_N + gx] = Math.max(0.04, amp * (1 - Math.abs(gz - 14.5) / 18));
+          }
+        } else if (state.labApp === 'pinball') {
+          targetH.fill(0.05);
+          for (let i = 0; i < GRID_N; i++) { targetH[i] = 0.85; targetH[i * GRID_N] = 0.85; targetH[i * GRID_N + 29] = 0.85; }
+          [[10,10],[20,10],[15,16]].forEach(([bx, bz]) => {
+            for (let dz=-1; dz<=1; dz++) for (let dx=-1; dx<=1; dx++) targetH[(bz+dz)*GRID_N+(bx+dx)] = 0.88 + 0.1*Math.sin(t*12);
+          });
+          const flip = Math.abs(Math.sin(t * 4.5));
+          for (let i = 0; i < 6; i++) {
+            targetH[(25 - Math.round(i * flip * 0.6)) * GRID_N + (8 + i)] = 0.82;
+            targetH[(25 - Math.round(i * flip * 0.6)) * GRID_N + (21 - i)] = 0.82;
+          }
+        } else if (state.labApp === 'maze') {
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            const isWall = (gx % 6 === 0 && gz % 10 < 7) || (gz % 6 === 0 && gx % 10 < 7);
+            targetH[gz * GRID_N + gx] = isWall ? 0.78 : 0.05;
+          }
+        } else if (state.labApp === 'selftest') {
+          const row = Math.floor((t * 14) % GRID_N);
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            targetH[gz * GRID_N + gx] = gz === row ? 0.95 : 0.04;
+          }
+        } else if (state.labApp === 'stress') {
+          const v = Math.sin(t * 18) > 0 ? 1.0 : 0.0;
+          targetH.fill(v);
+        } else if (state.labApp === 'chladni') {
+          const n = 3, m = 5;
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            const nx = (gx / (GRID_N - 1)) * 2 - 1, nz = (gz / (GRID_N - 1)) * 2 - 1;
+            const c = Math.cos(n * Math.PI * nx) * Math.cos(m * Math.PI * nz) - Math.cos(m * Math.PI * nx) * Math.cos(n * Math.PI * nz);
+            targetH[gz * GRID_N + gx] = Math.max(0.04, Math.min(1, 0.5 + 0.45 * Math.abs(c) * Math.sin(t * 3)));
+          }
+        } else if (state.labApp === 'rdiff') {
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            const [wx, wz] = gridToWorld(gx, gz);
+            const v = 0.5 + 0.4 * Math.sin(wx * 2.1 + Math.sin(wz * 1.7 + t)) * Math.cos(wz * 2.1 - Math.cos(wx * 1.4 - t));
+            targetH[gz * GRID_N + gx] = Math.max(0.05, Math.min(1, v));
+          }
+        }
+      }
+
+      // =========================================================================
+      // 10. HEIGHTFIELD & HAND MODELING
+      // =========================================================================
+      function distToSegment(px, pz, ax, az, bx, bz) {
+        const vx = bx - ax, vz = bz - az, wx = px - ax, wz = pz - az;
+        const lenSq = vx * vx + vz * vz;
+        let t = lenSq > 1e-6 ? (wx * vx + wz * vz) / lenSq : 0;
+        t = Math.max(0, Math.min(1, t));
+        return Math.hypot(px - (ax + t * vx), pz - (az + t * vz));
+      }
+
+      function evalHandHeight(wx, wz, cx, cz, yaw, pose, elev, t) {
+        const dx = wx - cx, dz = wz - cz, cosA = Math.cos(-yaw), sinA = Math.sin(-yaw);
+        const lx = dx * cosA - dz * sinA, lz = dx * sinA + dz * cosA;
+        let h = 0;
+        const dWrist = distToSegment(lx, lz, 0, 1.35, 0, 3.6);
+        if (dWrist < 0.72) h = Math.max(h, (1 - dWrist / 0.72) * 0.45);
+        const palmDist = Math.hypot(lx * 0.92, (lz - 0.35) * 0.85);
+        if (palmDist < 1.05) h = Math.max(h, Math.sqrt(Math.max(0, 1 - (palmDist / 1.05) ** 2)) * 0.78);
+        const curl = pose === 'cup' ? 0.65 : pose === 'point' ? 0.25 : 1.0;
+        const fingers = [
+          { ax:-0.78, az:0.55, bx:-1.55, bz:-0.15, w:0.32, active:pose!=='point' },
+          { ax:-0.58, az:-0.35, bx:-0.75, bz:-1.85*(pose==='point'?1.12:curl), w:0.28, active:true },
+          { ax:-0.18, az:-0.45, bx:-0.22, bz:-2.05*curl, w:0.28, active:pose!=='point' },
+          { ax:0.24, az:-0.40, bx:0.32, bz:-1.88*curl, w:0.27, active:pose!=='point' },
+          { ax:0.62, az:-0.25, bx:0.82, bz:-1.48*curl, w:0.24, active:pose!=='point' }
+        ];
+        for (let i = 0; i < fingers.length; i++) {
+          const f = fingers[i]; if (!f.active) continue;
+          const d = distToSegment(lx, lz, f.ax, f.az, f.bx + Math.sin(t * 2.5 + i * 0.7) * 0.08, f.bz);
+          if (d < f.w) h = Math.max(h, 0.68 + 0.28 * Math.cos((d / f.w) * Math.PI * 0.5));
+        }
+        if (pose === 'cup' && palmDist > 0.55 && palmDist < 1.25) h = Math.max(h, 0.88);
+        return Math.min(1, h * elev);
+      }
+
+      function computeTargetHeights(t, dt) {
+        if (state.labApp) {
+          stepLabApp(t, dt);
+        } else if (state.mode === 'telepresence') {
+          if (state.webcamActive && state.webcamLandmarksList.length > 0) {
+            targetH.fill(0);
+            const bones = [
+              [0,1,0.36],[1,2,0.32],[2,3,0.28],[3,4,0.24],[0,5,0.38],[5,6,0.29],[6,7,0.25],[7,8,0.22],
+              [0,9,0.40],[9,10,0.30],[10,11,0.26],[11,12,0.22],[0,13,0.38],[13,14,0.29],[14,15,0.25],[15,16,0.21],
+              [0,17,0.35],[17,18,0.26],[18,19,0.22],[19,20,0.19],[5,9,0.44],[9,13,0.44],[13,17,0.42]
+            ];
+            for (let hi = 0; hi < state.webcamLandmarksList.length; hi++) {
+              const lm = state.webcamLandmarksList[hi];
+              // Pinch-to-grab check
+              if (state.pinchGrab && rigidObjects.length > 0) {
+                const pinchDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+                if (pinchDist < 0.055) {
+                  const gx = ((1 - lm[8].x) - 0.5) * TABLE_HALF * 2;
+                  const gz = (lm[8].y - 0.5) * TABLE_HALF * 2;
+                  const b = rigidObjects[0].body;
+                  b.position.x += (gx - b.position.x) * 0.25;
+                  b.position.z += (gz - b.position.z) * 0.25;
+                  b.position.y = Math.max(b.position.y, 2.2);
+                  b.velocity.set(0, 0, 0);
+                }
+              }
+              const palmX = ((1 - (lm[0].x + lm[5].x + lm[9].x + lm[17].x) * 0.25) - 0.5) * TABLE_HALF * 2.1;
+              const palmZ = (((lm[0].y + lm[5].y + lm[9].y + lm[17].y) * 0.25) - 0.5) * TABLE_HALF * 2.1;
+              for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+                const [wx, wz] = gridToWorld(gx, gz);
+                let h = targetH[gz * GRID_N + gx];
+                const dPalm = Math.hypot(wx - palmX, wz - palmZ);
+                if (dPalm < 0.95) h = Math.max(h, Math.cos((dPalm / 0.95) * Math.PI * 0.5) * 0.82 * state.handElevation);
+                for (let b = 0; b < bones.length; b++) {
+                  const p1 = lm[bones[b][0]], p2 = lm[bones[b][1]], w = bones[b][2];
+                  const ax = ((1 - p1.x) - 0.5) * TABLE_HALF * 2.1, az = (p1.y - 0.5) * TABLE_HALF * 2.1;
+                  const bx = ((1 - p2.x) - 0.5) * TABLE_HALF * 2.1, bz = (p2.y - 0.5) * TABLE_HALF * 2.1;
+                  const d = distToSegment(wx, wz, ax, az, bx, bz);
+                  if (d < w) {
+                    const zBoost = Math.max(0.7, Math.min(1.25, 1.0 - (p1.z + p2.z) * 1.4));
+                    h = Math.max(h, Math.cos((d / w) * Math.PI * 0.5) * state.handElevation * zBoost);
+                  }
+                }
+                targetH[gz * GRID_N + gx] = Math.min(1, h);
+              }
+            }
+          } else {
+            let hx = state.handX, hz = state.handZ, yaw = 0;
+            if (state.autoDemo && !state.handActive) {
+              hx = Math.sin(t * 0.75) * 2.15; hz = Math.cos(t * 0.55) * 1.65 + 0.4; yaw = Math.sin(t * 0.75) * 0.45;
+            } else {
+              if (state.kalmanPred) {
+                const lead = state.latencyMs / 1000;
+                hx += state.handVelX * lead * 0.6; hz += state.handVelZ * lead * 0.6;
+              }
+              if (state.opticalTilt) yaw = Math.max(-0.8, Math.min(0.8, state.handVelX * 0.04));
+            }
+            for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+              const [wx, wz] = gridToWorld(gx, gz);
+              let h = evalHandHeight(wx, wz, hx, hz, yaw, state.handPose, state.handElevation, t);
+              if (state.handPose === 'dual') h = Math.max(h, evalHandHeight(wx, wz, -hx, -hz + 0.3, yaw + Math.PI, 'palm', state.handElevation, t));
+              targetH[gz * GRID_N + gx] = h;
+            }
+          }
+        } else if (state.mode === 'affordances') {
+          const pulseElapsed = t - state.uiPulseTime;
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            let h = 0.04;
+            if (gx >= 4 && gx <= 8 && gz >= 3 && gz <= 26) {
+              const nz = 1 - (gz - 3) / 23; h = nz <= state.uiSliderA ? 0.55 : 0.14;
+              if (Math.abs(nz - state.uiSliderA) < 0.06) h = 0.88;
+            }
+            if (gx >= 12 && gx <= 16 && gz >= 3 && gz <= 26) {
+              const nz = 1 - (gz - 3) / 23; h = nz <= state.uiSliderB ? 0.55 : 0.14;
+              if (Math.abs(nz - state.uiSliderB) < 0.06) h = 0.88;
+            }
+            const dDial = Math.hypot(gx - 24, gz - 14.5);
+            if (dDial < 4.2) {
+              const pw = pulseElapsed >= 0 && pulseElapsed < 1.2 ? Math.sin(pulseElapsed * 14) * Math.exp(-pulseElapsed * 2.5) * 0.3 : 0;
+              h = (dDial < 2.2 ? 0.82 : 0.48) + pw;
+            }
+            targetH[gz * GRID_N + gx] = Math.max(0, Math.min(1, h));
+          }
+        } else if (state.mode === 'wave') {
+          const amp = state.waveAmp, freq = state.waveFreq, spd = state.waveSpeed;
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            const [wx, wz] = gridToWorld(gx, gz);
+            let h = 0;
+            if (state.waveType === 'ripple') h = 0.5 + 0.45 * Math.sin(Math.hypot(wx, wz) * freq * 1.4 - t * spd * 3.2);
+            else if (state.waveType === 'city') {
+              const bx = Math.floor(gx / 4), bz = Math.floor(gz / 4);
+              h = (gx % 4 === 0 || gz % 4 === 0) ? 0.05 : 0.25 + 0.7 * Math.abs(Math.sin(bx * 12.9898 + bz * 78.233)) * (0.85 + 0.15 * Math.sin(t * spd + bx + bz));
+            } else if (state.waveType === 'peaks') {
+              h = Math.min(1, Math.exp(-((wx - 1.6 * Math.cos(t*spd*0.7))**2 + (wz - 1.4 * Math.sin(t*spd*0.7))**2) * 0.45 * freq) + Math.exp(-((wx + 1.6 * Math.cos(t*spd*0.7))**2 + (wz + 1.4 * Math.sin(t*spd*0.7))**2) * 0.45 * freq) * 0.85);
+            } else if (state.waveType === 'vortex') {
+              h = 0.5 + 0.45 * Math.sin(Math.atan2(wz, wx) * 3 + Math.hypot(wx, wz) * freq * 1.2 - t * spd * 3.5);
+            } else if (state.waveType === 'pageturn') {
+              const dp = Math.abs(wx - Math.sin(t * spd * 1.1) * 3.2);
+              h = dp < 1.3 ? Math.cos((dp / 1.3) * Math.PI * 0.5) * 0.92 : 0.08;
+            } else if (state.waveType === 'cradle') {
+              const d = Math.hypot(wx * 0.85, wz * 0.65);
+              h = d < 2.2 ? (d > 1.35 ? 0.85 : 0.28 + 0.1 * Math.sin(t * 2)) : 0.04;
+            }
+            targetH[gz * GRID_N + gx] = Math.max(0, Math.min(1, h * amp));
+          }
+        } else if (state.mode === 'sculpt') {
+          for (let i = 0; i < TOTAL_PINS; i++) targetH[i] = sculptBuffer[i];
+        } else if (state.mode === 'probe') {
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            const [wx, wz] = gridToWorld(gx, gz);
+            let base = 0.72;
+            if (state.probeActive) {
+              const dist = Math.hypot(wx - state.probeX, wz - state.probeZ);
+              if (dist < 1.1) {
+                const yieldRatio = Math.max(0, (state.probeForceN - 0.3) / 2.8);
+                base = Math.max(0.05, base - yieldRatio * 0.65 * 0.5 * (1 + Math.cos((Math.PI * dist) / 1.1)));
+              }
+            }
+            targetH[gz * GRID_N + gx] = base;
+          }
+        }
+
+        if (state.tofNoise) {
+          for (let i = 0; i < TOTAL_PINS; i++) {
+            if (targetH[i] > 0.05) targetH[i] = Math.max(0, Math.min(1, targetH[i] + (Math.random() - 0.5) * 0.06));
+          }
+        }
+
+        if (kfPlaying && keyframes.length >= 2) {
+          kfTime += 0.016 * state.timeScale;
+          const idxA = Math.floor(kfTime) % keyframes.length;
+          const idxB = (idxA + 1) % keyframes.length;
+          const frac = kfTime % 1;
+          for (let i = 0; i < TOTAL_PINS; i++) targetH[i] = keyframes[idxA][i] * (1 - frac) + keyframes[idxB][i] * frac;
+        }
+        if (state.rs485Sim) {
+          const activeBus = Math.floor((state.time * 60) % 5);
+          for (let i = 0; i < TOTAL_PINS; i++) {
+            const bus = Math.floor(Math.floor(i / GRID_N) / 6);
+            if (bus !== activeBus) targetH[i] = delayedH[i];
+          }
+        }
+        latencyQueue[latencyWriteIdx].set(targetH);
+        const delayFrames = Math.min(LATENCY_SLOTS - 1, Math.round(state.latencyMs / 16.6));
+        delayedH.set(latencyQueue[(latencyWriteIdx - delayFrames + LATENCY_SLOTS) % LATENCY_SLOTS]);
+        latencyWriteIdx = (latencyWriteIdx + 1) % LATENCY_SLOTS;
+      }
+
+      // =========================================================================
+      // 11. PID + THERMAL + CANNON SUBSTEPPING
+      // =========================================================================
+      const scopeHistory = { watts: [], active: [], vel: [] };
+      const csvLog = [];
+      let maxPinVelNow = 0;
+
+      function stepPhysics(dt) {
+        let activeCount = 0, peakNorm = 0, totalMotion = 0, weightedX = 0;
+        maxPinVelNow = 0;
+        const thermalScale = state.coilTempC > 75 ? Math.max(0.55, 1 - (state.coilTempC - 75) * 0.015) : 1.0;
+
+        for (let i = 0; i < TOTAL_PINS; i++) {
+          prevH[i] = currentH[i];
+          if (!jammedPins[i]) {
+            const diff = delayedH[i] - currentH[i];
+            const kpStep = Math.abs(diff) * state.pidKp;
+            const maxStep = ((diff >= 0 ? UP_SPEED : DOWN_SPEED) * thermalScale * dt) / MAX_STROKE;
+            const step = Math.min(maxStep, kpStep * 0.45 + maxStep * 0.6);
+            if (Math.abs(diff) <= step) currentH[i] = delayedH[i];
+            else currentH[i] += Math.sign(diff) * step;
+          }
+          const v = ((currentH[i] - prevH[i]) * MAX_STROKE) / Math.max(dt, 0.001);
+          pinVel[i] = v;
+          dutyAccum[i] = Math.min(1, dutyAccum[i] * 0.995 + Math.abs(v) * 0.01);
+          if (Math.abs(v) > maxPinVelNow) maxPinVelNow = Math.abs(v);
+          if (currentH[i] > 0.06) activeCount++;
+          if (currentH[i] > peakNorm) peakNorm = currentH[i];
+          totalMotion += Math.abs(v);
+          weightedX += (((i % GRID_N) / (GRID_N - 1)) * 2 - 1) * Math.abs(v);
+        }
+
+        for (let gx = 0; gx < GRID_N; gx++) for (let gz = 0; gz < GRID_N; gz++) {
+          hfShape.data[gx][GRID_N - 1 - gz] = currentH[gz * GRID_N + gx] * MAX_STROKE;
+        }
+        hfShape.updateMinValue(); hfShape.updateMaxValue();
+
+        // Magnetic attraction between spheres
+        if (state.magnetic && rigidObjects.length > 1) {
+          for (let i = 0; i < rigidObjects.length; i++) for (let j = i + 1; j < rigidObjects.length; j++) {
+            const a = rigidObjects[i].body, b = rigidObjects[j].body;
+            const dx = b.position.x - a.position.x, dy = b.position.y - a.position.y, dz = b.position.z - a.position.z;
+            const distSq = Math.max(0.4, dx*dx + dy*dy + dz*dz);
+            const f = 14.0 / distSq;
+            a.applyForce(new CANNON.Vec3(dx*f, dy*f, dz*f), a.position);
+            b.applyForce(new CANNON.Vec3(-dx*f, -dy*f, -dz*f), b.position);
+          }
+        }
+
+        for (let bi = 0; bi < rigidObjects.length; bi++) {
+          const b = rigidObjects[bi].body;
+          const gx = Math.max(0, Math.min(GRID_N - 1, Math.round(b.position.x / PIN_PITCH + (GRID_N - 1) / 2)));
+          const gz = Math.max(0, Math.min(GRID_N - 1, Math.round(b.position.z / PIN_PITCH + (GRID_N - 1) / 2)));
+          const pIdx = gz * GRID_N + gx;
+          if (pinVel[pIdx] > 0.5 && Math.abs(b.position.y - currentH[pIdx] * MAX_STROKE) < 0.7) {
+            b.velocity.y = Math.max(b.velocity.y, pinVel[pIdx] * 0.85);
+            b.angularVelocity.x += (Math.random() - 0.5) * pinVel[pIdx] * 0.15;
+            b.angularVelocity.z += (Math.random() - 0.5) * pinVel[pIdx] * 0.15;
+          }
+        }
+
+        // True Bidirectional 1.08 N Stall-Force Compression under heavy rigid bodies
+        for (let bi = 0; bi < rigidObjects.length; bi++) {
+          const b = rigidObjects[bi].body;
+          if (b.mass > 2.5) {
+            const gxC = Math.round(b.position.x / PIN_PITCH + (GRID_N - 1) / 2);
+            const gzC = Math.round(b.position.z / PIN_PITCH + (GRID_N - 1) / 2);
+            for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+              const gx = gxC + dx, gz = gzC + dz;
+              if (gx >= 0 && gx < GRID_N && gz >= 0 && gz < GRID_N) {
+                const idx = gz * GRID_N + gx;
+                if (b.position.y < currentH[idx] * MAX_STROKE + 0.65) {
+                  currentH[idx] = Math.max(0.02, currentH[idx] - 0.025 * (b.mass / 6.5));
+                }
+              }
+            }
+          }
+        }
+
+        world.step(state.substep240 ? 1 / 240 : 1 / 60, dt, state.substep240 ? 4 : 2);
+        stepXPBDCloth(dt);
+        for (let i = 0; i < rigidObjects.length; i++) {
+          rigidObjects[i].mesh.position.copy(rigidObjects[i].body.position);
+          rigidObjects[i].mesh.quaternion.copy(rigidObjects[i].body.quaternion);
+        }
+
+        const watts = Math.min(2700, Math.round(280 + totalMotion * 1.45));
+        state.energyWh += (watts * dt) / 3600;
+        state.coilTempC += ((28 + (watts / 2700) * 58) - state.coilTempC) * dt * 0.35;
+
+        if (state.audioEnabled && servoGain && audioCtx && audioCtx.state === 'running') {
+          const nm = Math.min(1, totalMotion / 1200);
+          servoGain.gain.setTargetAtTime(nm * 0.045, audioCtx.currentTime, 0.05);
+          servoOsc1.frequency.setTargetAtTime(105 + nm * 90, audioCtx.currentTime, 0.05);
+          servoOsc2.frequency.setTargetAtTime(210 + nm * 160, audioCtx.currentTime, 0.05);
+          if (servoPanner && totalMotion > 1 && servoPanner.positionX) servoPanner.positionX.setTargetAtTime(Math.max(-4, Math.min(4, (weightedX / totalMotion) * 4)), audioCtx.currentTime, 0.05);
+        } else if (servoGain && audioCtx) servoGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+
+        return { activeCount, peakNorm, totalMotion, watts };
+      }
+
+      // =========================================================================
+      // 12. VISUAL RENDERING
+      // =========================================================================
+      const depthCanvas = document.getElementById('depth-canvas'), depthCtx = depthCanvas.getContext('2d');
+      const scopeCanvas = document.getElementById('scope-canvas'), scopeCtx = scopeCanvas.getContext('2d');
+      const remoteCanvas = document.getElementById('remote-cam-canvas'), remoteCtx = remoteCanvas.getContext('2d');
+
+      function updateVisuals(stats) {
+        const cellW = depthCanvas.width / GRID_N, cellH = depthCanvas.height / GRID_N;
+        depthCtx.fillStyle = '#050811'; depthCtx.fillRect(0, 0, depthCanvas.width, depthCanvas.height);
+
+        for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+          const idx = gz * GRID_N + gx, hNorm = currentH[idx];
+          const [wx, wz] = gridToWorld(gx, gz);
+          dummy.position.set(wx, hNorm * MAX_STROKE - PIN_BASE_H, wz);
+          dummy.updateMatrix();
+          pinMesh.setMatrixAt(idx, dummy.matrix);
+          if (state.xrayMode) rodMesh.setMatrixAt(idx, dummy.matrix);
+
+          // Neighbor-based Crevice Ambient Occlusion
+          const hL = gx > 0 ? currentH[idx - 1] : hNorm;
+          const hR = gx < GRID_N - 1 ? currentH[idx + 1] : hNorm;
+          const hU = gz > 0 ? currentH[idx - GRID_N] : hNorm;
+          const hD = gz < GRID_N - 1 ? currentH[idx + GRID_N] : hNorm;
+          const avgN = (hL + hR + hU + hD) * 0.25;
+          const ao = Math.max(0.58, Math.min(1.0, 1.0 - Math.max(0, avgN - hNorm) * 1.4));
+
+          if (jammedPins[idx]) tempColor.setRGB(0.95, 0.2, 0.25);
+          else if (state.projectorMode === 'classic') { const v = (0.76 + hNorm * 0.24) * ao; tempColor.setRGB(v*0.96, v*0.98, v); }
+          else if (state.projectorMode === 'cyan') tempColor.setHSL(0.54 - hNorm * 0.08, 0.25 + hNorm * 0.65, 0.38 + hNorm * 0.42);
+          else if (state.projectorMode === 'thermal') tempColor.setHSL(0.65 - hNorm * 0.62, 0.85, 0.28 + hNorm * 0.35);
+          else if (state.projectorMode === 'viridis') tempColor.setHSL(0.75 - hNorm * 0.55, 0.78, 0.22 + hNorm * 0.45);
+          else if (state.projectorMode === 'contour') {
+            const band = Math.abs((hNorm * 8) % 1 - 0.5) < 0.08;
+            if (band) tempColor.setRGB(0.22, 0.85, 0.98); else tempColor.setRGB(0.7 + hNorm * 0.25, 0.72 + hNorm * 0.25, 0.76 + hNorm * 0.22);
+          } else {
+            const d = dutyAccum[idx];
+            tempColor.setHSL(0.6 - d * 0.6, 0.9, 0.3 + d * 0.35);
+          }
+          if (state.projectorMode === 'classic' && rigidObjects.length > 0 && state.objectMode !== 'none') {
+            const b0 = rigidObjects[0].body;
+            const dBall = Math.hypot(wx - b0.position.x, wz - b0.position.z);
+            if (dBall < 1.35) {
+              const bleed = (1 - dBall / 1.35) * 0.22;
+              tempColor.r = Math.min(1, tempColor.r + bleed * 0.65);
+              tempColor.g = Math.max(0, tempColor.g - bleed * 0.35);
+              tempColor.b = Math.max(0, tempColor.b - bleed * 0.35);
+            }
+          }
+          pinMesh.setColorAt(idx, tempColor);
+
+          if (hNorm > 0.02) {
+            const lum = Math.round(40 + hNorm * 215);
+            depthCtx.fillStyle = `rgb(${Math.round(lum*0.18)},${Math.round(lum*0.86)},${lum})`;
+            depthCtx.fillRect(gx * cellW + 0.6, gz * cellH + 0.6, cellW - 1.2, cellH - 1.2);
+          } else {
+            depthCtx.fillStyle = '#0a0f1d';
+            depthCtx.fillRect(gx * cellW + 0.6, gz * cellH + 0.6, cellW - 1.2, cellH - 1.2);
+          }
+        }
+        pinMesh.instanceMatrix.needsUpdate = true;
+        if (pinMesh.instanceColor) pinMesh.instanceColor.needsUpdate = true;
+        if (state.xrayMode) rodMesh.instanceMatrix.needsUpdate = true;
+
+        if (state.webcamActive && state.webcamLandmarksList.length > 0) {
+          const edges = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[0,9],[9,10],[10,11],[11,12],[0,13],[13,14],[14,15],[15,16],[0,17],[17,18],[18,19],[19,20],[5,9],[9,13],[13,17]];
+          state.webcamLandmarksList.forEach(lm => {
+            depthCtx.strokeStyle = 'rgba(244, 63, 94, 0.9)'; depthCtx.lineWidth = 2; depthCtx.beginPath();
+            edges.forEach(([a, b]) => {
+              depthCtx.moveTo((1 - lm[a].x) * depthCanvas.width, lm[a].y * depthCanvas.height);
+              depthCtx.lineTo((1 - lm[b].x) * depthCanvas.width, lm[b].y * depthCanvas.height);
+            });
+            depthCtx.stroke();
+            depthCtx.fillStyle = '#fde047';
+            lm.forEach(p => { depthCtx.beginPath(); depthCtx.arc((1 - p.x) * depthCanvas.width, p.y * depthCanvas.height, 2.5, 0, Math.PI * 2); depthCtx.fill(); });
+          });
+        }
+
+        if (state.splitScreen && !state.webcamActive) {
+          remoteCtx.fillStyle = '#050811'; remoteCtx.fillRect(0, 0, remoteCanvas.width, remoteCanvas.height);
+          const rw = remoteCanvas.width / GRID_N, rh = remoteCanvas.height / GRID_N;
+          for (let gz = 0; gz < GRID_N; gz++) for (let gx = 0; gx < GRID_N; gx++) {
+            const h = targetH[gz * GRID_N + gx];
+            if (h > 0.03) {
+              const c = Math.round(50 + h * 205);
+              remoteCtx.fillStyle = `rgb(${Math.round(c*0.15)},${Math.round(c*0.9)},${c})`;
+              remoteCtx.fillRect(gx * rw, gz * rh, rw - 0.5, rh - 0.5);
+            }
+          }
+        }
+
+        if (state.scopeOpen && stats) {
+          scopeHistory.watts.push(stats.watts / 2700);
+          scopeHistory.active.push(stats.activeCount / 900);
+          scopeHistory.vel.push(Math.min(1, maxPinVelNow / 12));
+          if (scopeHistory.watts.length > 120) { scopeHistory.watts.shift(); scopeHistory.active.shift(); scopeHistory.vel.shift(); }
+          scopeCtx.fillStyle = '#050811'; scopeCtx.fillRect(0, 0, scopeCanvas.width, scopeCanvas.height);
+          [[scopeHistory.watts, '#fbbf24'], [scopeHistory.active, '#38bdf8'], [scopeHistory.vel, '#34d399']].forEach(([arr, col]) => {
+            if (arr.length < 2) return;
+            scopeCtx.strokeStyle = col; scopeCtx.lineWidth = 1.5; scopeCtx.beginPath();
+            for (let i = 0; i < arr.length; i++) {
+              const x = (i / 119) * scopeCanvas.width, y = scopeCanvas.height - 6 - arr[i] * (scopeCanvas.height - 12);
+              if (i === 0) scopeCtx.moveTo(x, y); else scopeCtx.lineTo(x, y);
+            }
+            scopeCtx.stroke();
+          });
+        }
+      }
+
+      // =========================================================================
+      // 13. UI EVENT BINDINGS, BOOKMARKS & RECORDING
+      // =========================================================================
+      const elStatActive = document.getElementById('stat-active');
+      const elStatHeight = document.getElementById('stat-height');
+      const elStatPower = document.getElementById('stat-power');
+      const elStatWh = document.getElementById('stat-wh');
+      const elStatTemp = document.getElementById('stat-temp');
+      const elPipHint = document.getElementById('pip-hint');
+
+      function setMode(mode) {
+        state.mode = mode; state.labApp = null;
+        document.querySelectorAll('.mode-btn').forEach(btn => {
+          const active = btn.dataset.mode === mode;
+          const spanClass = btn.classList.contains('col-span-2') ? 'col-span-2 ' : '';
+          btn.className = active
+            ? `mode-btn ${spanClass}px-2 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 border bg-sky-500/20 border-sky-400/50 text-white`
+            : `mode-btn ${spanClass}px-2 py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 border bg-slate-900/60 border-slate-700/50 text-slate-300`;
+        });
+        ['telepresence', 'affordances', 'wave', 'sculpt', 'probe'].forEach(sec => {
+          const el = document.getElementById('section-' + sec);
+          el.classList.toggle('hidden', sec !== mode); el.classList.toggle('flex', sec === mode);
+        });
+        elPipHint.textContent = mode === 'sculpt' ? 'Drag bed to sculpt' : mode === 'affordances' ? 'Click raised UI' : mode === 'probe' ? 'Hold on pin to press' : 'Move cursor on table';
+        updateProjectorTexture();
+      }
+
+      function setAutoDemo(val) {
+        state.autoDemo = val;
+        const btn = document.getElementById('btn-autodemo');
+        btn.textContent = val ? 'Active' : 'Manual';
+        btn.className = val ? 'px-2.5 py-1 rounded-md text-[11px] font-medium bg-sky-500/20 text-sky-300 border border-sky-400/40' : 'px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-800 text-slate-300 border border-slate-600/50';
+      }
+
+      // Dock Tabs
+      document.querySelectorAll('.dock-tab').forEach(tab => tab.addEventListener('click', () => {
+        document.querySelectorAll('.dock-tab').forEach(t => t.className = t === tab ? 'dock-tab py-1.5 rounded-lg text-[10px] font-semibold bg-sky-500/25 text-white' : 'dock-tab py-1.5 rounded-lg text-[10px] font-semibold text-slate-400 hover:text-white');
+        document.querySelectorAll('.dock-pane').forEach(p => {
+          const show = p.id === 'tab-' + tab.dataset.tab;
+          p.classList.toggle('hidden', !show); p.classList.toggle('flex', show);
+        });
+      }));
+
+      document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+      document.getElementById('btn-autodemo').addEventListener('click', () => setAutoDemo(!state.autoDemo));
+      document.getElementById('btn-webcam').addEventListener('click', toggleWebcam);
+      document.querySelectorAll('.pose-btn').forEach(b => b.addEventListener('click', () => {
+        state.handPose = b.dataset.pose;
+        document.querySelectorAll('.pose-btn').forEach(x => x.className = x.dataset.pose === state.handPose ? 'pose-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-sky-500/20 border-sky-400/40 text-white' : 'pose-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300');
+      }));
+      document.getElementById('slider-hand-height').addEventListener('input', e => { state.handElevation = e.target.value / 100; document.getElementById('val-hand-height').textContent = e.target.value + '%'; });
+      document.getElementById('slider-1e-cut').addEventListener('input', e => { state.oneEuroMinCutoff = e.target.value / 10; document.getElementById('val-1e-cut').textContent = state.oneEuroMinCutoff.toFixed(1) + ' Hz'; });
+
+      document.getElementById('btn-kalman').addEventListener('click', e => { state.kalmanPred = !state.kalmanPred; e.target.textContent = state.kalmanPred ? 'Kalman Pred ON' : 'Kalman Pred OFF'; });
+      document.getElementById('btn-tof-noise').addEventListener('click', e => { state.tofNoise = !state.tofNoise; e.target.textContent = state.tofNoise ? 'ToF Noise ON' : 'ToF Noise OFF'; });
+      document.getElementById('btn-pinch-grab').addEventListener('click', e => { state.pinchGrab = !state.pinchGrab; e.target.textContent = state.pinchGrab ? 'Pinch Grab ON' : 'Pinch Grab OFF'; });
+      document.getElementById('btn-optflow').addEventListener('click', e => { state.opticalTilt = !state.opticalTilt; e.target.textContent = state.opticalTilt ? 'Optical Tilt ON' : 'Optical Tilt OFF'; });
+
+      document.getElementById('slider-ui-a').addEventListener('input', e => { state.uiSliderA = e.target.value / 100; document.getElementById('val-ui-a').textContent = e.target.value + '%'; });
+      document.getElementById('slider-ui-b').addEventListener('input', e => { state.uiSliderB = e.target.value / 100; document.getElementById('val-ui-b').textContent = e.target.value + '%'; });
+      document.getElementById('btn-ui-pulse').addEventListener('click', () => { state.uiPulseTime = state.time; });
+
+      document.querySelectorAll('.wave-btn').forEach(b => b.addEventListener('click', () => {
+        state.waveType = b.dataset.wave;
+        document.querySelectorAll('.wave-btn').forEach(x => x.className = x.dataset.wave === state.waveType ? 'wave-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-violet-500/20 border-violet-400/40 text-white' : 'wave-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300');
+      }));
+      document.getElementById('slider-wave-amp').addEventListener('input', e => { state.waveAmp = e.target.value / 100; document.getElementById('val-wave-amp').textContent = e.target.value + '%'; });
+      document.getElementById('slider-wave-freq').addEventListener('input', e => { state.waveFreq = e.target.value / 10; document.getElementById('val-wave-freq').textContent = state.waveFreq.toFixed(1) + '×'; });
+      document.getElementById('slider-wave-speed').addEventListener('input', e => { state.waveSpeed = e.target.value / 10; document.getElementById('val-wave-speed').textContent = state.waveSpeed.toFixed(1) + '×'; });
+
+      document.querySelectorAll('.brush-btn').forEach(b => b.addEventListener('click', () => {
+        state.sculptBrush = b.dataset.brush;
+        document.querySelectorAll('.brush-btn').forEach(x => x.className = x.dataset.brush === state.sculptBrush ? 'brush-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-amber-500/20 border-amber-400/40 text-white' : 'brush-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300');
+      }));
+      document.getElementById('btn-sym-mode').addEventListener('click', e => {
+        state.sculptSym = (state.sculptSym + 1) % 3;
+        e.target.textContent = state.sculptSym === 0 ? 'Sym: Off' : state.sculptSym === 1 ? 'Sym: X' : 'Sym: 4-Way';
+      });
+      document.getElementById('btn-undo').addEventListener('click', () => { if (undoStack.length) { redoStack.push(new Float32Array(sculptBuffer)); sculptBuffer.set(undoStack.pop()); } });
+      document.getElementById('btn-redo').addEventListener('click', () => { if (redoStack.length) { undoStack.push(new Float32Array(sculptBuffer)); sculptBuffer.set(redoStack.pop()); } });
+      document.getElementById('slider-brush-size').addEventListener('input', e => { state.sculptRadius = e.target.value / 10; document.getElementById('val-brush-size').textContent = state.sculptRadius.toFixed(1); });
+      document.getElementById('btn-flatten').addEventListener('click', () => { pushUndo(); sculptBuffer.fill(0); });
+      document.getElementById('file-import').addEventListener('change', e => { if (e.target.files[0]) handleImportedFile(e.target.files[0]); });
+      document.getElementById('btn-export-stl').addEventListener('click', exportSTL);
+      document.getElementById('btn-export-png').addEventListener('click', exportDepthPNG);
+      document.getElementById('slider-probe-force').addEventListener('input', e => { state.probeForceN = e.target.value / 100; document.getElementById('val-probe-stiff').textContent = state.probeForceN.toFixed(2) + ' N'; });
+
+      // Lab Apps
+      document.querySelectorAll('.app-btn').forEach(b => b.addEventListener('click', () => { state.labApp = b.dataset.app; showToast('Activated Lab App: ' + b.textContent); }));
+      document.getElementById('btn-run-formula').addEventListener('click', () => {
+        try {
+          formulaFn = new Function('x', 'y', 't', 'return ' + document.getElementById('input-formula').value);
+          state.labApp = 'formula'; showToast('Running 3D Equation');
+        } catch (err) { showToast('Formula syntax error'); }
+      });
+      document.getElementById('btn-run-braille').addEventListener('click', () => { state.labApp = 'braille'; showToast('Extruded Braille'); });
+      document.getElementById('btn-mic-fft').addEventListener('click', toggleMicFFT);
+
+      // Physics & Hardware
+      document.querySelectorAll('.obj-btn').forEach(b => b.addEventListener('click', () => {
+        state.objectMode = b.dataset.obj;
+        document.querySelectorAll('.obj-btn').forEach(x => x.className = x.dataset.obj === state.objectMode ? 'obj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-rose-500/20 border-rose-400/40 text-white' : 'obj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300');
+        resetObjects();
+      }));
+      document.getElementById('btn-reset-objects').addEventListener('click', resetObjects);
+      document.getElementById('slider-timescale').addEventListener('input', e => { state.timeScale = e.target.value / 100; document.getElementById('val-timescale').textContent = state.timeScale.toFixed(1) + '×'; });
+      document.getElementById('btn-magnet').addEventListener('click', e => { state.magnetic = !state.magnetic; e.target.textContent = state.magnetic ? 'Magnetic ON' : 'Magnetic OFF'; });
+      document.getElementById('btn-substep').addEventListener('click', e => { state.substep240 = !state.substep240; e.target.textContent = state.substep240 ? '240Hz Substep' : '60Hz Step'; });
+      document.getElementById('slider-pid-kp').addEventListener('input', e => { state.pidKp = e.target.value / 10; document.getElementById('val-pid-kp').textContent = state.pidKp.toFixed(1) + '×'; });
+      document.getElementById('btn-self-test').addEventListener('click', () => { state.labApp = 'selftest'; showToast('Running 900-Pin Calibration Sweep'); });
+      document.getElementById('btn-stress-test').addEventListener('click', () => { state.labApp = 'stress'; showToast('Running Thermal Cutout Stress Test'); });
+      document.getElementById('btn-jam-pin').addEventListener('click', () => { for (let i = 0; i < 8; i++) jammedPins[Math.floor(Math.random() * TOTAL_PINS)] = 1; showToast('Injected random pin motor faults'); });
+      document.getElementById('btn-clear-jams').addEventListener('click', () => { jammedPins.fill(0); showToast('Cleared all pin faults'); });
+
+      // Render & IO
+      document.querySelectorAll('.proj-btn').forEach(b => b.addEventListener('click', () => {
+        state.projectorMode = b.dataset.proj;
+        document.querySelectorAll('.proj-btn').forEach(x => x.className = x.dataset.proj === state.projectorMode ? 'proj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-sky-500/20 border-sky-400/40 text-white' : 'proj-btn px-1.5 py-1.5 rounded-lg text-[10px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300');
+        updateProjectorTexture();
+      }));
+      document.querySelectorAll('.hdr-btn').forEach(b => b.addEventListener('click', () => {
+        state.hdrPreset = b.dataset.hdr;
+        document.querySelectorAll('.hdr-btn').forEach(x => x.className = x.dataset.hdr === state.hdrPreset ? 'hdr-btn px-1.5 py-1.5 rounded-lg text-[10px] border bg-sky-500/20 border-sky-400/40 text-white' : 'hdr-btn px-1.5 py-1.5 rounded-lg text-[10px] border bg-slate-900 border-slate-700 text-slate-300');
+        if (state.hdrPreset === 'lab') { scene.background.setHex(0x06080d); keyLight.intensity = 1.3; hemiLight.intensity = 0.5; rimLight.color.setHex(0x38bdf8); }
+        else if (state.hdrPreset === 'darkroom') { scene.background.setHex(0x020306); keyLight.intensity = 0.25; hemiLight.intensity = 0.1; rimLight.color.setHex(0x0ea5e9); }
+        else { scene.background.setHex(0x090414); keyLight.intensity = 0.9; hemiLight.intensity = 0.35; rimLight.color.setHex(0xf43f5e); }
+      }));
+      document.querySelectorAll('.cam-btn').forEach(b => b.addEventListener('click', () => setCameraPreset(b.dataset.cam)));
+      document.getElementById('btn-bloom').addEventListener('click', e => { state.bloomEnabled = !state.bloomEnabled; e.target.textContent = state.bloomEnabled ? 'Bloom ON' : 'Bloom OFF'; });
+      document.getElementById('btn-cinema-lens').addEventListener('click', e => {
+        if (!cinemaPass) return;
+        const on = cinemaPass.uniforms.uEnabled.value > 0.5;
+        cinemaPass.uniforms.uEnabled.value = on ? 0.0 : 1.0;
+        e.target.textContent = on ? 'Cinema OFF' : 'Cinema FX';
+      });
+
+      document.getElementById('btn-shot').addEventListener('click', () => {
+        renderer.render(scene, camera);
+        renderer.domElement.toBlob(b => downloadBlob(b, 'inform_studio_snapshot.png'));
+        showToast('Saved HD Snapshot');
+      });
+
+      let mediaRecorder = null, recChunks = [];
+      document.getElementById('btn-rec').addEventListener('click', e => {
+        if (mediaRecorder && mediaRecorder.state === 'recording') {
+          mediaRecorder.stop(); e.target.textContent = 'Record WebM'; return;
+        }
+        try {
+          const stream = renderer.domElement.captureStream(60);
+          mediaRecorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+          recChunks = [];
+          mediaRecorder.ondataavailable = ev => { if (ev.data.size > 0) recChunks.push(ev.data); };
+          mediaRecorder.onstop = () => { downloadBlob(new Blob(recChunks, { type: 'video/webm' }), 'inform_recording.webm'); showToast('Saved WebM Video'); };
+          mediaRecorder.start(); e.target.textContent = 'Stop Rec...';
+        } catch (_) { showToast('WebM recording unsupported in this browser'); }
+      });
+
+      document.getElementById('btn-export-csv').addEventListener('click', () => {
+        const csv = 'time_s,active_pins,watts,temp_c\n' + csvLog.join('\n');
+        downloadBlob(new Blob([csv], { type: 'text/csv' }), 'inform_telemetry.csv');
+      });
+
+      document.querySelectorAll('.slot-btn').forEach(b => b.addEventListener('click', (e) => {
+        const key = 'inform_slot_' + b.dataset.slot;
+        try {
+          if (e.shiftKey) {
+            localStorage.setItem(key, JSON.stringify({ mode: state.mode, waveType: state.waveType, objectMode: state.objectMode, projectorMode: state.projectorMode }));
+            showToast('Saved Bookmark #' + b.dataset.slot);
+          } else {
+            const raw = localStorage.getItem(key);
+            if (raw) {
+              const d = JSON.parse(raw);
+              setMode(d.mode || 'telepresence'); state.waveType = d.waveType || 'ripple';
+              state.objectMode = d.objectMode || 'single'; state.projectorMode = d.projectorMode || 'classic';
+              resetObjects(); updateProjectorTexture(); showToast('Loaded Bookmark #' + b.dataset.slot);
+            } else { showToast('Slot #' + b.dataset.slot + ' empty (Shift+Click to save)'); }
+          }
+        } catch (_) {}
+      }));
+
+      // Top Bar Controls
+      document.getElementById('btn-pause').addEventListener('click', () => {
+        state.paused = !state.paused;
+        document.getElementById('icon-pause').setAttribute('data-lucide', state.paused ? 'play' : 'pause');
+        if (window.lucide) window.lucide.createIcons();
+      });
+      document.getElementById('btn-xray').addEventListener('click', () => {
+        state.xrayMode = !state.xrayMode;
+        chassisMat.opacity = state.xrayMode ? 0.16 : 1.0; trimMat.opacity = state.xrayMode ? 0.25 : 1.0; rodMesh.visible = state.xrayMode;
+        document.getElementById('btn-xray').classList.toggle('border-amber-400/60', state.xrayMode);
+      });
+      document.getElementById('btn-scope').addEventListener('click', () => {
+        state.scopeOpen = !state.scopeOpen;
+        document.getElementById('scope-panel').classList.toggle('hidden', !state.scopeOpen);
+      });
+      document.getElementById('btn-split').addEventListener('click', () => {
+        state.splitScreen = !state.splitScreen;
+        document.getElementById('remote-pane').classList.toggle('hidden', !state.splitScreen);
+        document.getElementById('remote-pane').classList.toggle('flex', state.splitScreen);
+        vp.classList.toggle('split-active', state.splitScreen);
+        setTimeout(handleResize, 260);
+      });
+      document.querySelectorAll('.lat-btn').forEach(b => b.addEventListener('click', () => {
+        state.latencyMs = parseInt(b.dataset.lat, 10);
+        document.getElementById('latency-badge').textContent = state.latencyMs === 0 ? '0 ms Local' : state.latencyMs === 15 ? '15 ms LAN' : '120 ms Remote';
+      }));
+      document.getElementById('btn-cinema').addEventListener('click', () => {
+        state.cinemaMode = !state.cinemaMode;
+        document.getElementById('control-panel').classList.toggle('hidden', state.cinemaMode);
+        document.getElementById('bottom-left-hud').classList.toggle('hidden', state.cinemaMode);
+      });
+      document.getElementById('btn-tour').addEventListener('click', () => document.getElementById('tour-modal').classList.remove('hidden'));
+      document.getElementById('btn-close-tour').addEventListener('click', () => document.getElementById('tour-modal').classList.add('hidden'));
+      document.getElementById('btn-tour-ok').addEventListener('click', () => document.getElementById('tour-modal').classList.add('hidden'));
+      document.getElementById('btn-audio').addEventListener('click', () => {
+        initAudio(); if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+        state.audioEnabled = !state.audioEnabled;
+        document.getElementById('icon-audio').setAttribute('data-lucide', state.audioEnabled ? 'volume-2' : 'volume-x');
+        if (window.lucide) window.lucide.createIcons();
+      });
+      document.getElementById('btn-toggle-panel').addEventListener('click', () => {
+        state.panelOpen = !state.panelOpen;
+        document.getElementById('control-panel').style.transform = state.panelOpen ? 'translateX(0)' : 'translateX(120%)';
+      });
+
+      // Keyboard Shortcuts
+      window.addEventListener('keydown', (e) => {
+        if (e.target.tagName === 'INPUT') return;
+        if (e.code === 'Space') { e.preventDefault(); document.getElementById('btn-pause').click(); }
+        else if (e.key === '1') setMode('telepresence');
+        else if (e.key === '2') setMode('affordances');
+        else if (e.key === '3') setMode('wave');
+        else if (e.key === '4') setMode('sculpt');
+        else if (e.key === '5') setMode('probe');
+        else if (e.key.toLowerCase() === 'x') document.getElementById('btn-xray').click();
+        else if (e.key.toLowerCase() === 'r') resetObjects();
+        else if (e.key.toLowerCase() === 'm') document.getElementById('btn-audio').click();
+        else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') document.getElementById('btn-undo').click();
+        else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') document.getElementById('btn-redo').click();
+      });
+
+      // Drag & Drop
+      window.addEventListener('dragover', e => { e.preventDefault(); document.getElementById('drop-overlay').classList.add('active'); });
+      window.addEventListener('dragleave', e => { if (e.relatedTarget === null) document.getElementById('drop-overlay').classList.remove('active'); });
+      window.addEventListener('drop', e => {
+        e.preventDefault(); document.getElementById('drop-overlay').classList.remove('active');
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) handleImportedFile(e.dataTransfer.files[0]);
+      });
+
+      if (window.innerWidth < 640) { state.panelOpen = false; document.getElementById('control-panel').style.transform = 'translateX(120%)'; }
+      function handleResize() {
+        const w = container.clientWidth || window.innerWidth, h = container.clientHeight || window.innerHeight;
+        camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
+        if (composer) composer.setSize(w, h);
+      }
+      window.addEventListener('resize', handleResize);
+
+      // RS485 5-Bus, WebSerial, Keyframe Sequencer, WebXR
+      state.rs485Sim = false;
+      const keyframes = [];
+      let kfPlaying = false, kfTime = 0;
+
+      document.getElementById('btn-rs485').addEventListener('click', e => {
+        state.rs485Sim = !state.rs485Sim;
+        e.target.textContent = state.rs485Sim ? 'RS485 5-Bus: ON' : 'RS485 5-Bus: OFF';
+        showToast(state.rs485Sim ? '5-Bus 115200bps RS485 scheduling active' : 'Ideal parallel bus restored');
+      });
+
+      document.getElementById('btn-webserial').addEventListener('click', async () => {
+        if (!navigator.serial) { showToast('WebSerial API requires Chrome/Edge over HTTPS'); return; }
+        try {
+          const port = await navigator.serial.requestPort();
+          await port.open({ baudRate: 115200 });
+          const writer = port.writable.getWriter();
+          const frame = new Uint8Array(TOTAL_PINS);
+          for (let i = 0; i < TOTAL_PINS; i++) frame[i] = Math.round(currentH[i] * 255);
+          await writer.write(frame);
+          writer.releaseLock();
+          showToast('Streamed 900-pin frame over WebSerial (115200 bps)');
+        } catch (_) { showToast('WebSerial connection cancelled'); }
+      });
+
+      document.getElementById('btn-kf-add').addEventListener('click', () => {
+        keyframes.push(new Float32Array(currentH));
+        document.getElementById('kf-count').textContent = keyframes.length + ' keys';
+        showToast('Captured Keyframe #' + keyframes.length);
+      });
+      document.getElementById('btn-kf-play').addEventListener('click', e => {
+        if (keyframes.length < 2) { showToast('Add at least 2 keyframes first'); return; }
+        kfPlaying = !kfPlaying; kfTime = 0;
+        e.target.textContent = kfPlaying ? 'Stop Seq' : 'Play Seq';
+      });
+      document.getElementById('btn-kf-clear').addEventListener('click', () => {
+        keyframes.length = 0; kfPlaying = false;
+        document.getElementById('kf-count').textContent = '0 keys';
+        document.getElementById('btn-kf-play').textContent = 'Play Seq';
+      });
+
+      document.getElementById('btn-webxr').addEventListener('click', async () => {
+        if (!navigator.xr) { showToast('WebXR headset not detected in this browser'); return; }
+        try {
+          const ok = await navigator.xr.isSessionSupported('immersive-vr');
+          showToast(ok ? 'WebXR VR ready' : 'No VR headset connected');
+        } catch (_) { showToast('WebXR unavailable'); }
+      });
+
+      function setArchitecture(arch) {
+        state.arch = arch;
+        const showPins = arch === 'pins' || arch === 'hybrid';
+        const showHang = arch === 'hanging' || arch === 'hybrid';
+        pinMesh.visible = showPins;
+        bodyMesh.visible = showPins;
+        [b1, b2, b3, b4].forEach(b => b.visible = showPins);
+        rigidObjects.forEach(o => o.mesh.visible = showPins);
+        clothMesh.visible = showPins && state.objectMode === 'cloth';
+        hangGroup.visible = showHang;
+
+        ['pins', 'hanging', 'hybrid'].forEach(a => {
+          document.getElementById('btn-arch-' + a).className = arch === a
+            ? 'px-2 py-0.5 rounded-md text-[10px] font-semibold bg-sky-500/25 text-sky-200 transition-colors'
+            : 'px-2 py-0.5 rounded-md text-[10px] font-semibold text-slate-400 hover:text-white transition-colors';
+        });
+
+        const secHang = document.getElementById('section-hanging');
+        secHang.classList.toggle('hidden', !showHang);
+        secHang.classList.toggle('flex', showHang);
+
+        if (arch === 'hanging') {
+          camCtrl.targetY = 3.8; camCtrl.targetRadius = 15.0; camCtrl.targetPhi = 1.15;
+          showToast('3D Suspended Cubes active — move hand & click-hold to grab!');
+        } else if (arch === 'hybrid') {
+          camCtrl.targetY = 2.6; camCtrl.targetRadius = 16.5; camCtrl.targetPhi = 1.08;
+          showToast('Hybrid Mode: 2.5D Pins + 3D Hanging Cubes active!');
+        } else {
+          camCtrl.targetY = 0.8; camCtrl.targetRadius = 13.8; camCtrl.targetPhi = 0.88;
+        }
+      }
+
+      document.getElementById('btn-arch-pins').addEventListener('click', () => setArchitecture('pins'));
+      document.getElementById('btn-arch-hanging').addEventListener('click', () => setArchitecture('hanging'));
+      document.getElementById('btn-arch-hybrid').addEventListener('click', () => setArchitecture('hybrid'));
+
+      state.hangZeroG = false; state.hangWind = false; state.turntable = false; state.estop = false;
+      document.getElementById('btn-hang-zerog').addEventListener('click', e => { state.hangZeroG = !state.hangZeroG; e.target.textContent = state.hangZeroG ? 'Zero-G: ON' : 'Zero-G: OFF'; });
+      document.getElementById('btn-hang-wind').addEventListener('click', e => { state.hangWind = !state.hangWind; e.target.textContent = state.hangWind ? 'Wind: ON' : 'Wind: OFF'; });
+      document.getElementById('btn-hang-xyz').addEventListener('click', () => {
+        const xyz = hangCubes.map(c => `${c.x.toFixed(4)} ${c.y.toFixed(4)} ${c.z.toFixed(4)}`).join('\n');
+        downloadBlob(new Blob([xyz], { type: 'text/plain' }), 'hanging_cubes.xyz');
+        showToast('Exported 144 hanging cubes as .XYZ point cloud');
+      });
+
+      document.getElementById('btn-bake-wave').addEventListener('click', () => { pushUndo(); sculptBuffer.set(currentH); setMode('sculpt'); showToast('Baked current shape to Sculpt buffer'); });
+      document.getElementById('btn-invert-h').addEventListener('click', () => { pushUndo(); for (let i = 0; i < TOTAL_PINS; i++) sculptBuffer[i] = 1 - sculptBuffer[i]; });
+      document.getElementById('btn-norm-h').addEventListener('click', () => {
+        pushUndo(); let mn = 1, mx = 0;
+        for (let i = 0; i < TOTAL_PINS; i++) { if (sculptBuffer[i] < mn) mn = sculptBuffer[i]; if (sculptBuffer[i] > mx) mx = sculptBuffer[i]; }
+        const sp = Math.max(1e-4, mx - mn);
+        for (let i = 0; i < TOTAL_PINS; i++) sculptBuffer[i] = (sculptBuffer[i] - mn) / sp;
+      });
+
+      document.getElementById('slider-grav-tilt').addEventListener('input', e => {
+        const deg = parseFloat(e.target.value);
+        document.getElementById('val-grav-tilt').textContent = deg + '°';
+        const rad = (deg * Math.PI) / 180;
+        world.gravity.set(Math.sin(rad) * 9.8, -Math.cos(rad) * 9.8, 0);
+      });
+
+      document.getElementById('btn-turntable').addEventListener('click', e => { state.turntable = !state.turntable; e.target.textContent = state.turntable ? 'Turntable: ON' : 'Turntable: OFF'; });
+      document.getElementById('slider-fov').addEventListener('input', e => {
+        camera.fov = parseFloat(e.target.value); camera.updateProjectionMatrix();
+        document.getElementById('val-fov').textContent = e.target.value + '°';
+      });
+      document.getElementById('btn-share-url').addEventListener('click', () => {
+        const hash = `#arch=${state.arch}&mode=${state.mode}&obj=${state.objectMode}&proj=${state.projectorMode}`;
+        try { window.location.hash = hash; navigator.clipboard && navigator.clipboard.writeText(window.location.href); } catch (_) {}
+        showToast('State hash copied: ' + hash);
+      });
+      document.getElementById('btn-estop').addEventListener('click', e => {
+        state.estop = !state.estop;
+        e.target.textContent = state.estop ? 'RESET E-STOP' : 'E-STOP';
+        showToast(state.estop ? 'EMERGENCY STOP ENGAGED — Actuators unpowered' : 'Power restored');
+      });
+
+      // Command Palette (Ctrl+K)
+      const cmdItems = [
+        { label: 'Architecture: 2.5D Pins', fn: () => setArchitecture('pins') },
+        { label: 'Architecture: 3D Hanging Cubes', fn: () => setArchitecture('hanging') },
+        { label: 'Architecture: Hybrid (Pins + Hanging)', fn: () => setArchitecture('hybrid') },
+        { label: 'Mode: Telepresence Hand', fn: () => setMode('telepresence') },
+        { label: 'Mode: Physical UI', fn: () => setMode('affordances') },
+        { label: 'Mode: Wave & Terrain', fn: () => setMode('wave') },
+        { label: 'Mode: Sculpt Pins', fn: () => setMode('sculpt') },
+        { label: 'Mode: Force Probe (1.08 N)', fn: () => setMode('probe') },
+        { label: 'Lab App: Chladni Resonance Plate', fn: () => { state.labApp = 'chladni'; } },
+        { label: 'Lab App: Reaction-Diffusion', fn: () => { state.labApp = 'rdiff'; } },
+        { label: 'Lab App: 3D Game of Life', fn: () => { state.labApp = 'gol'; } },
+        { label: 'Toggle X-Ray Actuator Cutaway', fn: () => document.getElementById('btn-xray').click() },
+        { label: 'Toggle Split-Screen Telepresence', fn: () => document.getElementById('btn-split').click() }
+      ];
+      function renderCmdk(q) {
+        const list = document.getElementById('cmdk-list');
+        list.innerHTML = '';
+        cmdItems.filter(it => it.label.toLowerCase().includes(q.toLowerCase())).forEach(it => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'w-full text-left px-3 py-2 rounded-lg hover:bg-sky-500/20 text-slate-200 transition-colors';
+          btn.textContent = it.label;
+          btn.addEventListener('click', () => { it.fn(); document.getElementById('cmdk-modal').classList.add('hidden'); });
+          list.appendChild(btn);
+        });
+      }
+      function openCmdk() {
+        document.getElementById('cmdk-modal').classList.remove('hidden');
+        const inp = document.getElementById('cmdk-input'); inp.value = ''; renderCmdk(''); inp.focus();
+      }
+      document.getElementById('btn-cmdk').addEventListener('click', openCmdk);
+      document.getElementById('cmdk-input').addEventListener('input', e => renderCmdk(e.target.value));
+      document.getElementById('cmdk-modal').addEventListener('click', e => { if (e.target.id === 'cmdk-modal') e.target.classList.add('hidden'); });
+      window.addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdk(); }
+        else if (e.key === 'Escape') document.getElementById('cmdk-modal').classList.add('hidden');
+      });
+
+      document.querySelectorAll('.hang-btn').forEach(b => b.addEventListener('click', () => {
+        state.hangPreset = b.dataset.hang;
+        document.querySelectorAll('.hang-btn').forEach(x => x.className = x.dataset.hang === state.hangPreset
+          ? 'hang-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-sky-500/20 border-sky-400/40 text-white'
+          : 'hang-btn px-2 py-1.5 rounded-lg text-[11px] font-medium border bg-slate-900/60 border-slate-700/50 text-slate-300');
+      }));
+      document.getElementById('slider-hang-y').addEventListener('input', e => {
+        state.hangHandY = e.target.value / 10;
+        document.getElementById('val-hang-y').textContent = state.hangHandY.toFixed(1) + ' m';
+      });
+      document.getElementById('btn-hang-swat').addEventListener('click', () => {
+        hangCubes.forEach(c => { c.vx += (Math.random() - 0.5) * 9; c.vz += (Math.random() - 0.5) * 9; });
+      });
+
+      // =========================================================================
+      // 14. MAIN 60FPS ANIMATION LOOP
+      // =========================================================================
+      let lastTime = performance.now(), hudTimer = 0;
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const rawDt = Math.min(0.033, (now - lastTime) / 1000);
+        lastTime = now;
+        const dt = state.paused ? 0 : rawDt * state.timeScale;
+        state.time += dt;
+
+        let stats = null;
+        if (!state.paused) {
+          const t0 = performance.now();
+          if (state.turntable) camCtrl.targetTheta += dt * 0.35;
+          if (state.estop) {
+            targetH.fill(0);
+            stats = stepPhysics(dt);
+            updateVisuals(stats);
+          } else if (state.arch === 'hanging') {
+            stepHangingCubes(state.time, dt);
+            stats = { activeCount: HANG_TOT, peakNorm: 0.75, totalMotion: 200, watts: 410 };
+          } else if (state.arch === 'hybrid') {
+            computeTargetHeights(state.time, dt);
+            stats = stepPhysics(dt);
+            updateVisuals(stats);
+            stepHangingCubes(state.time, dt);
+          } else {
+            computeTargetHeights(state.time, dt);
+            stats = stepPhysics(dt);
+            updateVisuals(stats);
+          }
+          if (state.scopeOpen) document.getElementById('perf-ms').textContent = `Step: ${(performance.now() - t0).toFixed(1)} ms`;
+        }
+        updateCameraTransform();
+
+        hudTimer += rawDt;
+        if (hudTimer > 0.12 && stats) {
+          hudTimer = 0;
+          elStatActive.textContent = `${stats.activeCount} / 900`;
+          elStatHeight.textContent = `${(stats.peakNorm * 10.2).toFixed(1)} cm`;
+          elStatPower.textContent = `${stats.watts} W`;
+          elStatWh.textContent = `${state.energyWh.toFixed(2)} Wh`;
+          elStatTemp.textContent = `${Math.round(state.coilTempC)}°C`;
+          csvLog.push(`${state.time.toFixed(2)},${stats.activeCount},${stats.watts},${state.coilTempC.toFixed(1)}`);
+          if (csvLog.length > 2000) csvLog.shift();
+
+          if (state.mode === 'probe') {
+            const f = state.probeActive ? state.probeForceN : 0;
+            const disp = state.probeActive ? Math.max(0, (f - 0.3) / 2.8) * 66 : 0;
+            document.getElementById('probe-force-val').textContent = f.toFixed(2) + ' N';
+            document.getElementById('probe-disp-val').textContent = disp.toFixed(1) + ' mm';
+            document.getElementById('probe-bar').style.width = Math.min(100, (f / 3.0) * 100) + '%';
+          }
+        }
+
+        // Animate projector dust motes & indirect ball bounce light
+        const dArr = dustGeo.attributes.position.array;
+        for (let i = 0; i < DUST_N; i++) {
+          dArr[i*3+1] -= 0.004;
+          if (dArr[i*3+1] < 0.8) dArr[i*3+1] = 9.7;
+        }
+        dustGeo.attributes.position.needsUpdate = true;
+        if (rigidObjects.length > 0) {
+          const b0 = rigidObjects[0].body;
+          bounceLight.position.set(b0.position.x, b0.position.y + 0.15, b0.position.z);
+          bounceLight.intensity = state.objectMode === 'single' || state.objectMode === 'multi' ? 0.95 : 0.0;
+        } else { bounceLight.intensity = 0.0; }
+        statusLedMat.color.setHSL(0.55 - Math.min(0.45, (state.coilTempC - 30) / 100), 0.9, 0.55);
+
+        if (composer && state.bloomEnabled) composer.render();
+        else renderer.render(scene, camera);
+      }
+
+      window.onload = () => {
+        updateProjectorTexture(); updateCameraTransform(); requestAnimationFrame(animate);
+      };
+    })();
+  </script>
+</body>
+</html>
